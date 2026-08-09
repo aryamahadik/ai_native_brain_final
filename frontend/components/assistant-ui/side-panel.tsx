@@ -168,7 +168,13 @@ type ScrapeStatus = {
   scrape_id?: string;
   error?: string | null;
   logs?: string[];
-  kg_ingest?: { status?: string; phase?: string; received_items?: number } | null;
+  kg_ingest?: {
+    status?: string; phase?: string; received_items?: number;
+    /* How many scraped rows the admission gate kept OUT of the graph. `null`/absent means the
+       stage has not run — NOT that nothing was held back, which is why it is optional rather
+       than defaulted to 0. See `_scrape_held_back` in server.py. */
+    held_back?: { count?: number; too_short?: number; off_topic?: number } | null;
+  } | null;
   llm?: ScrapeLlm | null;
   clearance?: ScrapeClearance | null;
   exhaust?: ScrapeExhaust | null;
@@ -1082,6 +1088,16 @@ function ScrapeBody() {
             Knowledge graph: {status.kg_ingest.phase || status.kg_ingest.status}
             {typeof status.kg_ingest.received_items === "number"
               ? ` · ${status.kg_ingest.received_items} items`
+              : ""}
+            {/* ⚠️ THE ONE NUMBER THAT EXPLAINS A GAP THE USER WOULD OTHERWISE FIND ALONE. The line
+                above counts what the scrape COLLECTED; the admission gate can keep some of it out
+                of the graph, and until now nothing said so — the Sources tab showed 174, the Data
+                section held 124, and the difference was recorded only in a `review_queue` table no
+                endpoint reads. Silent when nothing was held back, and absent (not "0") when the
+                stage has not run, so an unmeasured value never reads as a measured one. */}
+            {typeof status.kg_ingest.held_back?.count === "number"
+              && status.kg_ingest.held_back.count > 0
+              ? ` · ${status.kg_ingest.held_back.count} held back (not in Data)`
               : ""}
           </div>
         )}

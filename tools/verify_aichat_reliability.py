@@ -208,9 +208,14 @@ def g8_truncation_disclosed(adapter: str) -> None:
         ok("the BODY states it at the point of the cut", "TRUNCATED" in fn)
         ok("the marker is appended to the text", re.search(r"fenceSafe\(text\)\s*\+\s*cut", fn) is not None)
         ok("the model is told not to invent the rest", "Do NOT infer or invent" in fn)
-        # …but the cut applies to what the MODEL sees, never to what the PAGE can contain.
-        ok("and told the cut does not limit a rendered page",
-           "BUILDING A PAGE FROM THIS FILE IS NOT AFFECTED" in fn and "__ATTACHMENT_JSON__" in fn)
+        # ⚠️ THIS USED TO ASSERT THE OPPOSITE — "the cut does not limit a rendered page" — which was
+        #   true only while the server spliced the raw file in underneath the model's blind render
+        #   loop. That splice is gone (G15), so the cut DOES bound what the page can claim, and the
+        #   honest instruction is to compute from the part actually read and label the sample. A
+        #   total presented from a partial read is the failure this gate exists to prevent.
+        ok("and told to build from the part it read, and label the sample",
+           "BUILDING A PAGE FROM THIS FILE" in fn and "based on the first N records" in fn)
+        ok("the page is not asked to carry the records", "Do not retype the records" in fn)
 
     # The backend half — real code, real file, under whatever interpreter is running this.
     sample = "/Users/aryamahadik/Downloads/Web scrape · jiffy shirts.json"
@@ -246,15 +251,13 @@ def g9_render_html_size(src: str) -> None:
     if not m:
         return
     t = m.group(0)
-    ok("the size limit is stated", "SIZE MATTERS" in t)
-    # The primary route is now SERVER-SIDE INJECTION (G15) — the model writes a token, not records.
-    # G9 keeps the complementary half: what to do when there is NO attachment to inject, and the
-    # standing prohibition on one hand-written block per record, which is what made this slow.
-    ok("hand-writing per record is forbidden", "never one hand-written block per record" in t)
-    ok(
-        "the no-attachment path still says compact array + loop",
-        "compact inline array" in t and "render it with a loop" in t,
-    )
+    # WHY the limit exists, not just the number — a rule with a reason survives paraphrase.
+    ok("the size limit is stated",
+       "single tool argument" in t and "nothing renders until the last one arrives" in t)
+    # The trap this is really guarding: "more detailed" read as "longer". Depth has to be
+    # attributed to the CODE, or the model pads markup and runs the clock out (390s/659s/906s).
+    ok("depth is attributed to code, not length", "depth comes from the CODE" in t)
+    ok("repeated near-identical markup is called out", "Repeating near-identical" in t)
     ok("what the model itself writes is bounded", re.search(r"under ~?\d+\s*KB", t) is not None)
 
 
@@ -350,63 +353,63 @@ def g18_transport_ceiling(src: str) -> None:
         ok("undici is a declared dependency", "undici" in json.loads(read(pkg)).get("dependencies", {}))
 
 
-def g15_data_injection(src: str) -> None:
-    """The model must not have to retype an attached dataset into the page it is building.
+def g15_page_carries_conclusions(src: str) -> None:
+    """The model ANALYSES the attached data and the page ships its conclusions.
 
-    MEASURED: it ran 40m55s at the provider and never finished. Raising our own transport ceilings
-    did not help — the clock belongs to the provider. The only fix is to stop generating the bytes.
+    The previous design had the model write `__ATTACHMENT_JSON__` and the server splice the raw file
+    in underneath. It was wrong twice over, and both faults were silent:
+
+      · The model wrote a render loop against a schema it had never looked at. On a real 98-record
+        scrape the dashboard rendered "No review items found in data" — an empty page delivered as
+        a success, with every chart heading present and nothing under it.
+      · Writing a DEFENSIVE parser for an unknown shape is itself long. That is what ran the
+        generation to 390s / 659s / 906s across three measured runs, against maxDuration = 900.
+
+    Finished aggregates are correct AND small: the model has already read the file, so counting
+    costs nothing here and the page carries a few hundred bytes of numbers instead of the records.
+    `src` is comment-stripped, so every assertion below is about code or about a string the model
+    actually reads — never about a comment describing one.
     """
-    print("\nG15 — the server supplies the data, the model writes only the page")
-    ok("a placeholder is defined", 'DATA_PLACEHOLDER = "__ATTACHMENT_JSON__"' in src)
-    ok("the last attachment URL is recoverable", "function lastAttachmentUrl(" in src)
-    ok("substitution exists", "function injectAttachmentData(" in src)
-    ok("the fetch is bounded and never throws", "function fetchAttachment(" in src and "ATTACH_FETCH_MAX" in src)
-    # It has to be REACHED — a capability nothing calls is not shipped.
-    ok("render_html substitutes before storing", "injectAttachmentData(input.html, raw)" in src)
-    ok("the SUBSTITUTED html is what gets stored", re.search(r"body:\s*\{\s*title:\s*input\.title,\s*html,", src) is not None,
-       "the raw input.html must not be what is persisted")
-    ok("the tool is given the attachment URL", re.search(r"lastAttachmentUrl\(messages\)", src) is not None)
-    # ⚠️ It must inject the ORIGINAL BYTES, never the model-visible (truncated) envelope body:
-    # that produced a giant STRING and an empty dashboard, silently.
-    ok("the full bytes are fetched, not the truncated text",
-       "await fetchAttachment(attachmentUrl, cookie)" in src)
-    ok("and only when the token is actually used",
-       re.search(r"input\.html\.includes\(DATA_PLACEHOLDER\)\s*\n?\s*\?", src) is not None)
-    # The model only uses it if it is told to, in the schema it actually reads.
+    print("\nG15 — the model analyses the data; the page carries conclusions, not input")
+
+    # ⚠️ ANTI-RESURRECTION. This mechanism was rebuilt once already after being deleted (CLAUDE.md
+    #   0v shipped a structured spec, cfba6d7 removed it, and the hard version came back). Name each
+    #   symbol so a reintroduction fails here rather than in front of a user.
+    for gone in ("DATA_PLACEHOLDER", "injectAttachmentData", "fetchAttachment", "lastAttachmentUrl"):
+        ok(f"{gone} is gone", gone not in src,
+           "raw-JSON splicing is back; it renders blind code against a guessed schema")
+    ok("no placeholder token survives anywhere", "__ATTACHMENT_JSON__" not in src)
+
+    # The contract lives in the schema description — the text the model actually reads.
     m = re.search(r"render_html:\s*tool\(\{[\s\S]*?\n    \}\),", src)
     ok("render_html tool block found", m is not None)
     if m:
-        ok("the schema teaches the token", "__ATTACHMENT_JSON__" in m.group(0))
-        ok("and forbids pasting records", "Do NOT paste the records" in m.group(0))
+        blk = m.group(0)
+        ok("it tells the model to do the analysis itself", "analysis YOURSELF" in blk)
+        ok("it demands finished numbers in the page", "FINISHED NUMBERS" in blk)
+        ok("it forbids parsing the raw file", "must NOT parse the raw file" in blk)
+        # The exact fault that produced "No review items found in data".
+        ok("it forbids guessed field names",
+           "NEVER write code against field names" in blk,
+           "code written against an unchecked shape renders an empty dashboard")
+        ok("it requires honesty about a truncated read", "TRUNCATED" in blk and "partial count" in blk)
+        ok("it still caps the size", "15 KB" in blk)
 
-    # ⚠️ NOTHING MAY ARGUE THE MODEL OUT OF IT. The schema is outranked by the system prompt, and
-    #   CLAUDE.md 0ba records that a CONFLICT is obeyed worse than either alone. Observed live: the
-    #   model reasoned "I'll use the attached JSON data directly ... as a JavaScript variable" and
-    #   never wrote the token — ROUTER_GUIDE said "fully OFFLINE, everything inline".
-    ok("the SYSTEM prompt teaches the token too",
-       "A PAGE THAT VISUALISES AN ATTACHED FILE" in src and "__ATTACHMENT_JSON__" in src)
-    ok("and says it is not an exception to the offline rule",
-       "does not break the offline rule" in src)
+    # The system prompt outranks the schema, so a CONFLICT there is obeyed worse than either alone
+    # (CLAUDE.md 0ba). It must teach the SAME contract, not the old one.
+    ok("the system prompt teaches the same contract",
+       "A PAGE THAT VISUALISES AN ATTACHED FILE" in src and "analyse the file YOURSELF" in src)
+    ok("and the system prompt no longer promises a splice",
+       "the server replaces that one token" not in src)
 
-    driver = os.path.join(ROOT, "tools", "_verify_aichat_inject.mjs")
-    if not os.path.exists(driver):
-        return skip("injection behaviour", "driver missing")
-    try:
-        r = subprocess.run(["node", driver, ROUTE], capture_output=True, text=True, timeout=120)
-    except FileNotFoundError:
-        return skip("injection behaviour", "node not on PATH")
-    except subprocess.TimeoutExpired:
-        return ok("injection driver completed", False, "timed out")
-    if r.returncode != 0:
-        return ok("injection driver ran", False, (r.stderr or r.stdout)[-300:].strip())
-    try:
-        res = json.loads([ln for ln in r.stdout.strip().splitlines() if ln.startswith("{")][-1])
-    except Exception:
-        return ok("injection driver emitted JSON", False, r.stdout[-300:])
-    if res.get("unsupported"):
-        return skip("injection behaviour", f"node cannot strip types ({res['unsupported']})")
-    for c in res["cases"]:
-        ok(f"[inject] {c['name']}", c["pass"], c.get("detail", ""))
+    # One uncaught error must not leave a blank page — now on EVERY page, not just a spliced one.
+    ok("every page gets the error reporter",
+       re.search(r"const html = withErrorReporter\(input\.html\)", src) is not None,
+       "the reporter used to run only on the injected path")
+    ok("and the wrapped document is what gets stored",
+       re.search(r"body:\s*\{\s*title:\s*input\.title,\s*html,", src) is not None,
+       "raw input.html must not be what is persisted")
+
 def g13_generating_indicator() -> None:
     """The 'it is still writing' row during a long render_html / draft_page.
 
@@ -522,7 +525,7 @@ def main() -> int:
     g9_render_html_size(raw_src)
     g12_explainer_behaviour()
     g13_generating_indicator()
-    g15_data_injection(src)
+    g15_page_carries_conclusions(src)
     g18_transport_ceiling(src)
     g16_stop_persists(src)
     g17_delete_sticks(src)

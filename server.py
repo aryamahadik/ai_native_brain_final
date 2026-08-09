@@ -23309,10 +23309,39 @@ def _new_scrape_kg_sync(scrape_id):
     }
 
 
+def _scrape_held_back(sync):
+    """How many scraped rows the admission gate kept OUT of the graph, as a top-level fact.
+
+    ⚠️ A HELD-BACK ROW IS AN ITEM THE USER WATCHED ARRIVE AND WILL NEVER FIND IN THE DATA SECTION.
+    `stage2_scrape_scope` has always counted them, but the number lived nested inside
+    `chain.stages[id=2.scrape_scope].stats`, and the only other trace was a `review_queue` row that
+    NO endpoint and NO frontend file reads — 101 of them had accumulated unseen. So the Sources tab
+    could say 174 while the Data section held 124 and nothing anywhere accounted for the difference.
+    Returns None when the stage has not run, so "not measured" never renders as a measured zero.
+    """
+    chain = (sync or {}).get("chain") or {}
+    for st in (chain.get("stages") or []):
+        if st.get("id") == "2.scrape_scope":
+            s = st.get("stats") or {}
+            if not isinstance(s, dict):
+                return None
+            held = s.get("quarantined")
+            if held is None:
+                return None
+            return {"count": int(held),
+                    "too_short": int(s.get("short_text") or 0),
+                    "off_topic": max(0, int(held) - int(s.get("short_text") or 0)),
+                    "page_inherited": int(s.get("page_inherited") or 0),
+                    "repaired": int(s.get("repaired") or 0),
+                    "knob": "BRAIN_SCRAPE_KG_RELEVANCE_COSINE"}
+    return None
+
+
 def _scrape_kg_public_status():
     """Small status receipt safe to include in the scrape polling response."""
     sync = _WEBSCRAPE.get("kg_sync") or {}
     return {
+        "held_back": _scrape_held_back(sync),
         "enabled": bool(SCRAPE_TO_KG), "status": sync.get("status") or "idle",
         "received_items": int(sync.get("received_items") or 0),
         "scheduled_items": int(sync.get("scheduled_items") or 0),

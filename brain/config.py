@@ -149,6 +149,11 @@ ENRICH_TEXT_MIN_WORDS = int(os.environ.get("BRAIN_ENRICH_MIN_WORDS", "5"))
 # Jiffy DTF investigation. URL-proven domain anchors are admitted separately.
 SCRAPE_KG_RELEVANCE_COSINE = float(os.environ.get("BRAIN_SCRAPE_KG_RELEVANCE_COSINE", "0.46"))
 SCRAPE_KG_MIN_WORDS = int(os.environ.get("BRAIN_SCRAPE_KG_MIN_WORDS", "5"))
+# The threshold above is applied per PAGE, not per item (see stage2_scrape_scope): at the length of
+# a single comment the cosine reads text length rather than relevance, so the page is the smallest
+# unit it can actually judge. Deciding a page needs the scores of rows earlier batches already
+# wrote; this caps that lookback so the scan stays bounded on a very large crawl.
+SCRAPE_KG_PAGE_SCAN_CAP = int(os.environ.get("BRAIN_SCRAPE_KG_PAGE_SCAN_CAP", "50000"))
 
 SEMANTIC_THRESHOLD = 0.85   # cosine ≥ this -> semantic duplicate
 HNSW_M = 16

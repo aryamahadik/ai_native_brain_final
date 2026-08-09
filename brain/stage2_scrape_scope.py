@@ -46,6 +46,85 @@ def _review(sid, reason, score):
         pass
 
 
+def _page_key(fields):
+    """The DOCUMENT a scraped item came from — the unit admission is decided over.
+
+    `source_page_key` is the identity url (pagination/tracking stripped); `source_url` is the
+    fetched one and is the fallback when a row predates that field.
+    """
+    if not isinstance(fields, dict):
+        return ""
+    return str(fields.get("source_page_key") or fields.get("source_url") or "").strip()
+
+
+def _stored_page_best():
+    """{page_key: best relevance score} over rows this stage has ALREADY judged.
+
+    ⚠️ THIS IS WHAT MAKES PAGE-LEVEL ADMISSION SURVIVE BATCHING. The batch query orders by
+    `signal_id`, not by page, so one page's items routinely straddle a batch boundary. Deciding a
+    page from only the rows in front of us would let the SAME page be admitted in one batch and
+    quarantined in another — a verdict that depends on where the batch happened to be cut, which is
+    exactly the kind of silent inconsistency this pipeline has been burned by before. Folding in the
+    scores already on disk makes the verdict independent of the cut.
+    """
+    best = {}
+    try:
+        rows = arcade.query(
+            "SELECT structured_fields, scrape_relevance_score FROM signal_clean "
+            "WHERE integration='web_scrape' AND scrape_scope_status IS NOT NULL "
+            f"LIMIT {int(config.SCRAPE_KG_PAGE_SCAN_CAP)}")
+    except Exception:
+        return best
+    for r in (rows or []):
+        page = _page_key(_fields(r.get("structured_fields")))
+        if not page:
+            continue
+        try:
+            s = float(r.get("scrape_relevance_score") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if s > best.get(page, 0.0):
+            best[page] = s
+    return best
+
+
+def _promote_page(page_best, threshold):
+    """Re-admit rows quarantined as off-topic whose PAGE has since proven on-topic.
+
+    The stage's watermark is `scrape_scope_status IS NULL`, so it never revisits a row it has
+    already judged. Without this, a page whose clearing item arrived in a LATER batch would keep its
+    earlier items quarantined forever. It also repairs rows judged under the old item-level rule, so
+    the fix applies to data already in the graph with no reset and no re-scrape.
+    """
+    promoted = 0
+    hot = {p for p, s in page_best.items() if s >= threshold}
+    if not hot:
+        return 0
+    try:
+        rows = arcade.query(
+            "SELECT signal_id, structured_fields, scrape_relevance_score FROM signal_clean "
+            "WHERE integration='web_scrape' AND scrape_scope_status='quarantined' "
+            "AND scrape_scope_method='off_topic_semantic' "
+            f"LIMIT {int(config.SCRAPE_KG_PAGE_SCAN_CAP)}")
+    except Exception:
+        return 0
+    bw = arcade.BatchWriter()
+    for r in (rows or []):
+        if _page_key(_fields(r.get("structured_fields"))) not in hot:
+            continue
+        bw.add("UPDATE signal_clean SET scrape_scope_status='admitted', "
+               "scrape_scope_method='page_topic_inherit' WHERE signal_id=:sid",
+               {"sid": r["signal_id"]})
+        try:
+            arcade.command("DELETE FROM review_queue WHERE stage='scrape_scope' AND source_signal_id=:sid",
+                           {"sid": r["signal_id"]})
+        except Exception:
+            pass
+        promoted += 1
+    bw.flush()
+    return promoted
+
+
 def _run_batch(dry_run=False, do_reset=False, limit=None):
     if do_reset and not dry_run:
         arcade.command("UPDATE signal_clean REMOVE scrape_scope_status, scrape_relevance_score, scrape_scope_method "
@@ -67,8 +146,25 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
         qvec = {q: v for q, v in zip(queries, embedder.embed(queries, batch_size=config.EMBED_BATCH))}
 
     stats = {"dry_run": dry_run, "reset": bool(do_reset), "scanned": len(rows),
-             "admitted": 0, "quarantined": 0, "url_anchored": 0, "short_text": 0}
-    bw = None if dry_run else arcade.BatchWriter()
+             "admitted": 0, "quarantined": 0, "url_anchored": 0, "short_text": 0,
+             "page_inherited": 0, "promoted": 0, "pages_admitted": 0, "pages_dropped": 0}
+
+    # ── SCORE FIRST, DECIDE SECOND ────────────────────────────────────────────────────────────
+    # ⚠️ THE UNIT OF THE DECISION IS THE PAGE, NOT THE ITEM — and that is the whole fix.
+    # This gate exists to keep a genuinely off-topic page (a homonym, a publisher's marketing copy)
+    # out of the graph. It was applying that judgement to each ITEM, and an item is usually one
+    # comment: MEASURED on the live corpus, quarantined items had a median of 37 words against 95
+    # for admitted ones, and "Thanks, Sarah!" (0.444) scored within 0.007 of a detailed
+    # unauthorised-billing complaint (0.451). At that length the cosine is reading TEXT LENGTH, not
+    # relevance, so no threshold can separate them — retuning the number would only move which
+    # coin-flip we lose. A page is the unit the score can actually judge: 28 pages, 16 wholly
+    # admitted, 3 wholly dropped, 9 mixed — and every one of those 9 was unambiguously on topic
+    # (trustpilot.com/review/whoop.com, whoop.pissedconsumer.com/complaints, a reddit thread titled
+    # "is it just me or does whoop ha[ve]..."). So: if any item on a page clears the bar, the page is
+    # about the query and its other items are the same document; if NO item clears, the page is
+    # dropped exactly as before. Same score, same threshold — only the unit changed. On the live
+    # corpus this recovers 56 of 61 wrongly-dropped rows while still dropping all 3 off-topic pages.
+    scored = []
     for row in rows:
         fields = _fields(row.get("structured_fields"))
         query = str(fields.get("query") or "").strip()
@@ -76,17 +172,38 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
         vec = _vector(row.get("embedding"))
         score = float(np.dot(vec, qvec[query])) if vec is not None and query in qvec else 0.0
         anchored = bool(fields.get("scrape_subject") and fields.get("scrape_subject_evidence"))
+        scored.append((row, query, words, score, anchored, _page_key(fields)))
+
+    threshold = config.SCRAPE_KG_RELEVANCE_COSINE
+    page_best = {} if dry_run else _stored_page_best()
+    for _row, _q, _w, score, _a, page in scored:
+        if page and score > page_best.get(page, 0.0):
+            page_best[page] = score
+    batch_pages = {p for *_, p in scored if p}
+    stats["pages_admitted"] = sum(1 for p in batch_pages if page_best.get(p, 0.0) >= threshold)
+    stats["pages_dropped"] = len(batch_pages) - stats["pages_admitted"]
+
+    bw = None if dry_run else arcade.BatchWriter()
+    for row, query, words, score, anchored, page in scored:
+        page_ok = bool(page) and page_best.get(page, 0.0) >= threshold
         if anchored:
             status, method = "admitted", "url_subject_anchor"
             stats["admitted"] += 1
             stats["url_anchored"] += 1
         elif words < config.SCRAPE_KG_MIN_WORDS:
+            # The short-text floor stays a HARD floor, deliberately: it is not a relevance
+            # judgement, it is "this is too small to be a record", so a page verdict cannot override
+            # it. (It accounts for 2 of the 61 drops on the live corpus.)
             status, method = "quarantined", "insufficient_informative_text"
             stats["quarantined"] += 1
             stats["short_text"] += 1
-        elif not query or score >= config.SCRAPE_KG_RELEVANCE_COSINE:
+        elif not query or score >= threshold:
             status, method = "admitted", "semantic_query_match" if query else "no_query"
             stats["admitted"] += 1
+        elif page_ok:
+            status, method = "admitted", "page_topic_inherit"
+            stats["admitted"] += 1
+            stats["page_inherited"] += 1
         else:
             status, method = "quarantined", "off_topic_semantic"
             stats["quarantined"] += 1
@@ -98,6 +215,23 @@ def _run_batch(dry_run=False, do_reset=False, limit=None):
                 _review(row["signal_id"], method, score)
     if not dry_run:
         bw.flush()
+        stats["promoted"] = _promote_page(page_best, threshold)
+        stats["admitted"] += stats["promoted"]
+        stats["quarantined"] = max(0, stats["quarantined"] - stats["promoted"])
+
+    # ⚠️ A DROP MUST BE AUDIBLE. Every held-back row is a scraped item the user watched arrive in the
+    # Sources tab and will never find in the Data section, and the only trace it used to leave was a
+    # `review_queue` row that NO endpoint and NO frontend file reads (101 of them had accumulated
+    # unseen). Say it plainly, with the knob that changes it, so a wrong threshold is visible in the
+    # log instead of being discovered as missing data weeks later.
+    if not dry_run and stats["quarantined"]:
+        print(f"[scrape-scope] HELD BACK {stats['quarantined']} of {stats['scanned']} scraped "
+              f"row(s) — they will NOT appear in the Data section "
+              f"({stats['short_text']} too short, "
+              f"{stats['quarantined'] - stats['short_text']} below cosine "
+              f"{threshold} on a page where nothing cleared; "
+              f"{stats['pages_dropped']} page(s) dropped whole). "
+              f"Knob: BRAIN_SCRAPE_KG_RELEVANCE_COSINE.", flush=True)
     return stats
 
 
@@ -135,8 +269,30 @@ def run(dry_run=False, do_reset=False, limit=None):
         first["v"] = False
         return st
 
-    return drain.drain(_fetch, _process, remaining=_remaining,
-                       batch_rows=1, label='stage2_scrape_scope')
+    st = drain.drain(_fetch, _process, remaining=_remaining,
+                     batch_rows=1, label='stage2_scrape_scope')
+
+    # ── SELF-HEAL ─────────────────────────────────────────────────────────────────────────────
+    # The drain above only visits rows with NO verdict yet, so with an empty watermark it does
+    # nothing — and rows judged under the OLD item-level rule would stay wrongly quarantined
+    # forever, waiting for an operator to remember `--reset`. A stage that needs a manual step to
+    # become correct is a stage that stays incorrect. This repair is bounded (it runs only when
+    # off-topic quarantines actually exist), idempotent (a promoted row no longer matches), and
+    # needs no backfill, migration or re-scrape — the same contract `_existing_keys` chose.
+    try:
+        pending_repair = arcade.count(
+            "SELECT count(*) as c FROM signal_clean WHERE integration='web_scrape' "
+            "AND scrape_scope_status='quarantined' AND scrape_scope_method='off_topic_semantic'")
+    except Exception:
+        pending_repair = 0
+    if pending_repair:
+        promoted = _promote_page(_stored_page_best(), config.SCRAPE_KG_RELEVANCE_COSINE)
+        if promoted:
+            st = dict(st or {})
+            st["repaired"] = promoted
+            print(f"[scrape-scope] REPAIRED {promoted} row(s) held back by the old item-level rule "
+                  f"— their page is on topic; they will now flow into the Data section.", flush=True)
+    return st
 
 def main():
     ap = argparse.ArgumentParser(description="Admit semantically relevant web-scrape signals to the KG")

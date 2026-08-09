@@ -560,106 +560,6 @@ async function typeOut(writer: { write: (chunk: any) => void }, id: string, text
 // and a lazy match keeps two attachments on one message from being swallowed as a single block.
 const ATTACHMENT_BLOCK = /<attachment\b([^>]*)>[\s\S]*?<\/attachment>/gi;
 const ATTACHMENT_NAME = /name="([^"]*)"/i;
-/** Same envelope, but capturing the BODY — for the data-injection path below. */
-const ATTACHMENT_BODY = /<attachment\b([^>]*)>\n?([\s\S]*?)\n?<\/attachment>/gi;
-
-/* ── THE PLACEHOLDER THAT STOPS THE MODEL RETYPING THE DATA ───────────────────
-   A dashboard over an attached dataset used to require the model to COPY every record into the
-   page, because the page is one tool argument and the argument is all the model can write. That is
-   the whole reason this class of request failed:
-
-     · MEASURED — asking for a "most detailed, most premium" dashboard over a 98-record scrape ran
-       **40 minutes 55 seconds** at the provider and had still not finished when it was stopped.
-     · Raising our own transport ceilings did NOT fix it (headers 600s, body 900s, both deployed,
-       still cut) — because the clock is the PROVIDER's, not ours. It gives up on a generation that
-       long, and nothing on this side can lengthen someone else's patience.
-     · The output was ~190,000 characters, of which the overwhelming majority was the user's OWN
-       data being typed back one field at a time — data the server is already holding.
-
-   So the model writes the PAGE and the server supplies the DATA. The model emits
-   `__ATTACHMENT_JSON__` where the records go; this substitutes the attachment verbatim. Output
-   drops by roughly an order of magnitude, the page still contains every record, and the generation
-   finishes in minutes instead of never. */
-const DATA_PLACEHOLDER = "__ATTACHMENT_JSON__";
-
-/** The LAST attachment's raw-download URL, taken from the message's `file` part.
- *
- *  ⚠️ NOT the `<attachment>` BODY, and that distinction is the whole correctness of this feature.
- *  The body is what the MODEL sees: the extractor caps it at 120,000 chars, and when it does the
- *  envelope also carries a ~400-char English truncation notice. MEASURED on the real 149 KB file —
- *  the body is 120,507 chars, `JSON.parse` THROWS on it, and injecting it therefore produced a giant
- *  STRING instead of the dataset: every chart in the dashboard rendered empty, silently.
- *  (`GET /api/chat/attachment/{id}` is no better — it returns `search_text`, hard-capped at 60,000.)
- *  The original bytes live behind the storage download route, which is what the `file` part points
- *  at, so that is what gets injected — and it is what makes the schema's promise of "the attached
- *  file's FULL contents" actually true. */
-function lastAttachmentUrl(messages: unknown[]): string {
-  const msgs = (messages as { parts?: { type?: string; data?: string; mimeType?: string }[] }[]) || [];
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const parts = msgs[i]?.parts ?? [];
-    for (let j = parts.length - 1; j >= 0; j--) {
-      const p = parts[j];
-      if (p?.type === "file" && typeof p.data === "string" && /^https?:\/\//i.test(p.data)) return p.data;
-    }
-  }
-  return "";
-}
-
-/** Fetch those bytes as text. Bounded, and never throws — a failed fetch simply means no injection,
- *  which degrades to the model's own inline data rather than to a broken page. */
-const ATTACH_FETCH_MAX = Number(process.env.AICHAT_ATTACH_INJECT_MAX_BYTES || 1_500_000);
-
-async function fetchAttachment(url: string, cookie: string): Promise<string> {
-  if (!url) return "";
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), 20_000);
-  try {
-    const r = await fetch(url, { headers: { cookie }, cache: "no-store", signal: ac.signal });
-    if (!r.ok) return "";
-    const len = Number(r.headers.get("content-length") || 0);
-    if (len > ATTACH_FETCH_MAX) {
-      console.error(`[aichat] attachment too large to inject: ${len} bytes`);
-      return "";
-    }
-    const text = await r.text();
-    return text.length > ATTACH_FETCH_MAX ? "" : text;
-  } catch {
-    return "";
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Substitute the placeholder with the attachment, safe to sit inside a `<script>` element.
- *
- *  ⚠️ `</script>` INSIDE THE DATA WOULD CLOSE THE TAG EARLY and drop the rest of the payload into
- *  the document as markup. Scraped web content contains exactly that. Escaping `<` to `<`
- *  inside a JSON string literal is the standard fix and is invisible to `JSON.parse`.
- *  (The artifact itself renders in an `allow-scripts`-only, opaque-origin iframe under
- *  `default-src 'none'` — see §0bq — so this is about not CORRUPTING the page, not about the data
- *  escaping the sandbox, which it cannot.) */
-function injectAttachmentData(html: string, raw: string): { html: string; injected: boolean } {
-  if (!html.includes(DATA_PLACEHOLDER)) return { html, injected: false };
-  if (!raw.trim()) {
-    // The model asked for data we do not have. Leave valid JS rather than a syntax error that
-    // would render a blank page with no clue why.
-    return { html: html.split(DATA_PLACEHOLDER).join("null"), injected: false };
-  }
-  let payload: string;
-  try {
-    // Re-serialise so the result is guaranteed-valid JS even if the extracted text was truncated
-    // mid-structure (§0bo: a 120,000-char cap can sever a JSON file mid-string).
-    payload = JSON.stringify(JSON.parse(raw));
-  } catch {
-    // Not JSON (a PDF, a spreadsheet, a truncated file) — hand it over as a STRING, which is still
-    // useful to a page that wants to display or parse it, and can never be a syntax error.
-    payload = JSON.stringify(raw);
-  }
-  return {
-    html: withErrorReporter(html.split(DATA_PLACEHOLDER).join(payload.replace(/</g, "\\u003c"))),
-    injected: true,
-  };
-}
 
 /* ── ONE BAD LINE MUST NOT BLANK THE PAGE ─────────────────────────────────────
    MEASURED end to end in a real browser: a generated dashboard loaded, drew its headings, and then
@@ -870,7 +770,7 @@ function lastDraftPageId(messages: unknown[]): string {
   return lastToolCallId(messages, "draft_page");
 }
 
-function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "", attachmentUrl = "") {
+function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "") {
   return {
     lookup_integration_data: tool({
       description:
@@ -1280,43 +1180,44 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
               "<style> tag and all JS in a <script> tag, inline. It runs ISOLATED and OFFLINE — it " +
               "cannot load anything over the network, so no CDN scripts, no external stylesheets, " +
               "no web fonts and no remote images. Draw with CSS/SVG/canvas and use system fonts. " +
-              "Data URIs for images are fine. " +
-              // ⚠️ THE SIZE RULE. This whole document is ONE tool-call argument, so every character
-              // is an output token and the page cannot start rendering until the last one arrives.
-              // A/B'd twice on the 98-review scrape attachment that produced the reported failure,
-              // both arms run CONCURRENTLY so they shared provider conditions. Completion tokens,
-              // per-record markup vs one JSON array + a render loop: 10,121 -> 7,045 and
-              // 12,371 -> 11,095. The DIRECTION is consistent (2/2) and the magnitude is NOT
-              // (1.12-1.44x) — quote the direction, not a multiple. Wall clock is unusable here:
-              // the SAME arm measured 390s, 659s and 906s across three runs.
-              "SIZE MATTERS: this document is a single tool argument, so a long one is slow to " +
-              "produce and can be cut off mid-way. Keep what YOU write under ~15 KB — and note that this is NOT a limit on how rich the page is. Depth comes from the CODE, not from its length: one chart function called six times, one row template looped over every record, one shared style block. A page that repeats near-identical markup is not more detailed, it is just slower to write and likelier to be cut off before it reaches the user.\n" +
-              "VISUALISING AN ATTACHED FILE — do this, it is the difference between a page that " +
-              "arrives and one that never finishes: write `const DATA = __ATTACHMENT_JSON__;` in " +
-              "your <script> and the server replaces that token with the attached file's FULL " +
-              "contents before the page runs. So you build the dashboard against `DATA` — derive " +
-              "the counts, averages, distributions, filters and tables from it in JavaScript — and " +
-              "you never copy a single record into your output. Do NOT paste the records. Do NOT " +
-              "abbreviate them, sample them, or 'summarise the rest': the page gets all of them " +
-              "either way, and typing them out is what makes a large request time out. Write the " +
-              "token exactly, once per place the data is needed.\n" +
-              "WRITE IT SO ONE MISTAKE CANNOT BLANK THE PAGE: put each chart/section render inside its own try/catch, so a bug in one leaves the rest of the dashboard standing. And never look an array or object up with indexOf/includes on a freshly-built value (`pts.indexOf([x,y])` compares by reference and is ALWAYS -1) — use the index you already have from map/forEach.\n" +
-              "If there is no attached file, put the data in a compact inline array instead and " +
-              "still render it with a loop — never one hand-written block per record.",
+              "Data URIs for images are fine.\n" +
+              // ⚠️ THE PAGE CARRIES CONCLUSIONS, NOT INPUT. The previous design had the model write
+              // `__ATTACHMENT_JSON__` and the server splice the raw file in underneath. It saved
+              // output tokens and was wrong twice over: the model wrote a render loop against a
+              // schema it had never looked at, so a real 98-record scrape rendered "No review items
+              // found in data" — a blank dashboard reported as a success — and writing a DEFENSIVE
+              // generic parser for an unknown shape is itself long, which is what ran the generation
+              // to 390s / 659s / 906s across three measured runs (maxDuration is 900).
+              // Finished aggregates are both correct and small: the model already read the file, so
+              // the counting costs nothing here and the page ships a few hundred bytes of numbers.
+              "BUILDING A PAGE FROM DATA YOU WERE GIVEN: you have already READ the file, so do the " +
+              "analysis YOURSELF, now, before you write any markup. Work out the counts, averages, " +
+              "distributions, date range, recurring themes and the quotes worth showing. Then write " +
+              "those FINISHED NUMBERS into the page as small literals — e.g. " +
+              "`const SENTIMENT=[['Positive',12],['Negative',31]]` — and draw the charts from those. " +
+              "The page must NOT contain the source records and must NOT parse the raw file: it " +
+              "carries your conclusions, not your input.\n" +
+              "NEVER write code against field names you have not actually seen. Look at a real " +
+              "record and use the keys it really has. Code written against a guessed shape renders " +
+              "an empty page that claims it found nothing — which is worse than no page at all.\n" +
+              "If what you were shown was TRUNCATED, compute from what you did receive and say so " +
+              "ON THE PAGE ('based on the first N records') — never present a partial count as a " +
+              "total.\n" +
+              "SIZE: this document is a single tool argument, so every character is an output token " +
+              "and nothing renders until the last one arrives. Keep it under ~15 KB. That is not a " +
+              "limit on how rich the page is — depth comes from the CODE: one chart function called " +
+              "six times, one row template looped, one shared style block. Repeating near-identical " +
+              "markup is not more detail, only more delay and more risk of being cut off.\n" +
+              "ONE MISTAKE MUST NOT BLANK THE PAGE: put each chart/section render inside its own " +
+              "try/catch, so a bug in one leaves the rest standing. And never look up a freshly-built " +
+              "array or object with indexOf/includes (`pts.indexOf([x,y])` compares by reference and " +
+              "is ALWAYS -1) — use the index you already have from map/forEach.",
           ),
       }),
       execute: async (input) => {
-        // Fetched only when the token is present, so an ordinary page costs nothing.
-        const raw = input.html.includes(DATA_PLACEHOLDER)
-          ? await fetchAttachment(attachmentUrl, cookie)
-          : "";
-        const { html, injected } = injectAttachmentData(input.html, raw);
-        if (injected) {
-          console.log(
-            `[aichat] render_html: injected ${raw.length} chars of attachment data ` +
-              `(model wrote ${input.html.length}, page is ${html.length})`,
-          );
-        }
+        // The page is stored EXACTLY as written, plus one safety net: an uncaught error must not
+        // leave a blank document with no clue why (see withErrorReporter). Nothing is spliced in.
+        const html = withErrorReporter(input.html);
         const d = await backendJson(cookie, "/api/pages/html-draft", {
           method: "POST",
           body: { title: input.title, html, draft_id: draftId2 || "" },
@@ -1683,7 +1584,7 @@ const ROUTER_GUIDE = [
      reasoned "I'll use the attached JSON data directly in the HTML by embedding it as a JavaScript
      variable" and never wrote the token. So state it here too, and state that it is not an
      exception to OFFLINE — the substitution happens on the server before the page ever runs. */
-  "· A PAGE THAT VISUALISES AN ATTACHED FILE: do NOT copy the records into the document. Write `const DATA = __ATTACHMENT_JSON__;` in your <script> and the server replaces that one token with the attached file's FULL contents before the page runs — including any part that was too long to show you. Build every chart, count and table from `DATA` in JavaScript. This is NOT a network fetch and does not break the offline rule below: the data is inlined for you, server-side, and the page is still one self-contained document. Typing the records out yourself is what makes a large request time out.",
+  "· A PAGE THAT VISUALISES AN ATTACHED FILE: analyse the file YOURSELF first, then build the page out of what you concluded. Read the records, work out the counts, averages, distributions, date span and recurring themes, and write those finished numbers into the document as small literals that the charts read. Do NOT copy the records into the page and do NOT write JavaScript that parses the raw file — the page carries your conclusions, not your input, which is what keeps it small enough to arrive. Use the field names you can actually see in the data, never guessed ones: code written against a shape you never checked renders an empty dashboard that says it found nothing. If you were only shown part of the file, compute from that part and say so on the page.",
   "· REVISING A PAGE: call render_html again with the COMPLETE revised document — never a fragment, never a diff, never \'here is the changed part\'. The preview replaces itself. The document is fully OFFLINE: no CDN <script src>, no external stylesheet, no Google Fonts, no remote images — any of those silently fail to load. Everything inline, system fonts, CSS/SVG/canvas for graphics, data: URIs for images.",
   "· WRITE A PAGE: when the user asks you to write, draft or 'make a page' for something — a PRD, a plan, meeting notes, a spec, a summary, a checklist — call draft_page instead of writing it into the chat. It creates NOTHING; it shows them a live preview of the real page in the side panel. Then say in ONE or TWO short sentences what you drafted and that they can export it — do NOT also paste the page content into the chat, they are already looking at it. For ANY revision ('I don't like that block', 'reword the intro', 'drop the risks section', 'add a table of owners'), call draft_page AGAIN with the COMPLETE revised markdown — never a fragment, never a diff — and the preview updates. The draft card carries its own **Export to Pages** button, so tell them they can click it — that is the normal way to create the page, and you do NOT need to do anything for it. Call export_page ONLY if they ask you in words ('export it', 'create the page', 'save it'), passing the same title/icon/markdown as the draft they approved.",
   "· WHAT A PAGE CAN CONTAIN: headings, paragraphs, bullets (nestable), numbered lists, task checkboxes, quotes, callouts, collapsible toggles, code blocks, dividers and tables — expressed as markdown (see the draft_page schema). You CANNOT create images, file attachments, links to other pages, embedded databases, spreadsheets or slide decks: those all point at something that must already exist, and inventing one produces a broken block. If the user asks for one, say plainly which part you can't build and offer the closest thing you can (e.g. a table instead of a spreadsheet).",
@@ -2420,9 +2321,6 @@ async function runTurn(req: Request): Promise<Response> {
         sourceSink,
         lastDraftPageId(messages),
         lastToolCallId(messages, "render_html"),
-        // lets render_html swap __ATTACHMENT_JSON__ for the real records, so the model never has
-        // to retype a dataset it was already given (see DATA_PLACEHOLDER)
-        lastAttachmentUrl(messages),
       ),
     ),
     stopWhen: stepCountIs(MAX_STEPS),
