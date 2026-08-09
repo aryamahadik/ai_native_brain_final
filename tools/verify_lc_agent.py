@@ -118,10 +118,11 @@ def gate_budgets():
 # ── G5 context policy ─────────────────────────────────────────────────────────
 def gate_context():
     print("\nG5 context policy")
+    from datetime import date
     from livechat import agent_context as ac
 
-    class FakeStore:
-        pass
+    check("G5", ac.MSG_CAP == 50,
+          f"conversation window hard-capped at 50 (got MSG_CAP={ac.MSG_CAP})")
 
     # synthetic 400-message thread
     msgs = [{"id": f"m{i}", "author_name": f"P{i%3}", "content": f"message number {i}",
@@ -140,6 +141,8 @@ def gate_context():
     check("G5", out["tokens"] <= ac.CTX_TOKENS,
           f"total {out['tokens']} tok within the {ac.CTX_TOKENS} cap")
     check("G5", out["stats"]["thread_elided"] > 0, "a 400-message thread elides")
+    check("G5", out["stats"].get("window", {}).get("shown", 0) <= ac.MSG_CAP,
+          f"shown ≤ MSG_CAP ({out['stats'].get('window')})")
     check("G5", "messages in this thread omitted" in out["text"],
           "the elision is EXPLICIT (count + date range), never a silent gap")
     order = out["stats"]["order"]
@@ -150,6 +153,35 @@ def gate_context():
     # the question is supplied separately and always last — assert the assembler never embeds it
     check("G5", "what did we decide" not in out["text"],
           "the request itself is NOT inside the context block (it is appended last, separately)")
+
+    # date-named ask → that day's messages only (still capped)
+    day_msgs = [
+        {"id": f"d{i}", "author_name": "A", "content": f"july12-{i}",
+         "created_at": f"2026-07-12T{10 + (i % 8):02d}:00:00Z", "seq": i}
+        for i in range(60)
+    ] + [
+        {"id": "other", "author_name": "A", "content": "not that day",
+         "created_at": "2026-07-11T10:00:00Z", "seq": 999}
+    ]
+    real_all = getattr(ac.store, "all_messages_for_context", None)
+    ac.store.all_messages_for_context = lambda *a, **k: (day_msgs, {"capped": False})
+    try:
+        kept, meta = ac.load_conversation_window(
+            {"scope": "channel", "parent_id": "c1", "thread_id": "",
+             "asker_id": "u1", "db": None, "source_message_id": ""},
+            "summarise July 12", today=date(2026, 7, 13))
+    finally:
+        if real_all is not None:
+            ac.store.all_messages_for_context = real_all
+    check("G5", meta.get("mode") == "date" and meta.get("date") == "2026-07-12",
+          f"date scope → mode=date on 2026-07-12 (got {meta})")
+    check("G5", len(kept) == ac.MSG_CAP and meta.get("elided", 0) > 0,
+          f"date window capped at {ac.MSG_CAP} with elision "
+          f"(shown={len(kept)} elided={meta.get('elided')})")
+    check("G5", all((m.get("created_at") or "")[:10] == "2026-07-12" for m in kept),
+          "date window contains only that day's messages")
+    check("G5", ac.parse_date_scope("yesterday", today=date(2026, 7, 13)) == "2026-07-12",
+          "yesterday resolves relative to today")
 
 
 # ── G6 tool scope ─────────────────────────────────────────────────────────────
@@ -164,14 +196,19 @@ def gate_tool_scope():
         forbidden = {"channel_id", "parent_id", "scope", "conversation_id", "user_id", "workspace_id"}
         bad = props & forbidden
         check("G6", not bad, f"{name} exposes no scope parameter (found {bad or 'none'})")
-    # and the belt itself
+    # default Wire is conversation-only (KG opt-in via LC_AGENT_KG=1)
     from livechat import agent
     names = set(agent._tool_names())
     for banned in ("deep_investigate", "memory_write", "conversation_search", "recent_chats",
                    "show_widget", "ask_user_input", "run_bash", "web_scrape_start", "write_artifact"):
         check("G6", banned not in names, f"belt excludes {banned}")
-    for wanted in ("kg_count", "lc_read_thread", "lc_search_channel"):
+    for wanted in ("lc_read_thread", "lc_search_channel"):
         check("G6", wanted in names, f"belt includes {wanted}")
+    check("G6", not agent._kg_tools_enabled() or "kg_count" in names,
+          "KG tools absent by default; present only when LC_AGENT_KG=1")
+    if not agent._kg_tools_enabled():
+        check("G6", "kg_count" not in names,
+              "default belt does NOT cold-load kg_* (chat-summary path)")
 
 
 # ── G7 link neutralisation ────────────────────────────────────────────────────
@@ -347,16 +384,25 @@ def gate_always_resolves():
           "an absolute backstop still guarantees termination (the sawtooth case)")
     # THE NESTING, asserted — the watchdog must never fire while a tool is still inside the budget its
     # own layer granted it. `_resolve_budgets` derives the floor; this proves it actually applied.
+    # Default Wire is conversation-only (LC_AGENT_KG=0): floor is the short no-KG stall, NOT boot+RPC.
     agent._resolve_budgets()
-    import server as _srv
-    from agentloop import tools_kg as _tkg
-    floor = float(_srv.AGENT_KG_WORKER_BOOT_SEC) + float(_tkg._RPC_TIMEOUT) + 15.0
+    import os as _os
+    if agent._kg_tools_enabled():
+        import server as _srv
+        from agentloop import tools_kg as _tkg
+        floor = float(_srv.AGENT_KG_WORKER_BOOT_SEC) + float(_tkg._RPC_TIMEOUT) + 15.0
+        floor_label = "boot + RPC + margin"
+    else:
+        floor = float(_os.environ.get("LC_AGENT_STALL_FLOOR_NO_KG", "90") or 90)
+        floor_label = "no-KG model stall floor"
     check("G13", agent.STALL_SEC >= floor,
           f"the stall window ({agent.STALL_SEC:.0f}s) clears the longest a single tool may legitimately "
-          f"block ({floor:.0f}s = boot + RPC + margin) — it cannot kill live work")
+          f"block ({floor:.0f}s = {floor_label}) — it cannot kill live work")
     check("G13", agent.HARD_MAX_SEC > agent.STALL_SEC,
           f"the hard cap ({agent.HARD_MAX_SEC:.0f}s) sits OUTSIDE the stall window "
           f"({agent.STALL_SEC:.0f}s)")
+    # Absolute backstop must clear the slowest healthy KG run measured here — even when the default
+    # belt skips KG, HARD_MAX stays the safety net if an operator flips LC_AGENT_KG=1 mid-deploy.
     check("G13", agent.HARD_MAX_SEC > 191.0,
           f"the hard cap ({agent.HARD_MAX_SEC:.0f}s) clears the slowest healthy run ever measured "
           f"here (191s) — a working run is never discarded")
@@ -447,19 +493,22 @@ def gate_always_resolves():
 
     # --- the TOOL side of the budget is asserted, not just the model side ---
     tb = inspect.getsource(agent._check_tool_budget_nesting)
-    check("G13", "AGENT_KG_WORKER_BOOT_SEC" in tb and "_RPC_TIMEOUT" in tb,
-          "the budget check accounts for worker boot + RPC (the side that actually bit)")
+    if agent._kg_tools_enabled():
+        check("G13", "AGENT_KG_WORKER_BOOT_SEC" in tb and "_RPC_TIMEOUT" in tb,
+              "the budget check accounts for worker boot + RPC (the side that actually bit)")
+    else:
+        check("G13", "_kg_tools_enabled" in tb and "return" in tb,
+              "with KG tools off, the budget check skips the cold-worker nesting warn")
 
 
 def gate_prewarm():
-    """G14 — Wire warms the KG worker when the UI opens, like the chat lane does.
+    """G14 — Wire pre-warm exists; when KG tools are off it is a deliberate no-op.
 
-    16 of the 19 belt tools are KG tools, and the worker is a separate process that loads the graph and
-    the embedder. Without a pre-warm the FIRST tag after a restart pays a cold boot it cannot outlast,
-    so every kg_* call in that window returns [TOOL ERROR] while the worker quietly finishes loading —
-    which is what made this read as intermittent rather than broken.
+    With LC_AGENT_KG=0 (default) Vernais is conversation-only and must not pay for a cold torch load.
+    When KG is on, bootstrap still calls prewarm and the warm path copies contextvars + falls back
+    when CHAT_AGENT_LANE is off.
     """
-    print("\nG14 Wire pre-warms the KG worker")
+    print("\nG14 Wire pre-warms the KG worker (or no-ops when KG is off)")
     import ast
     import inspect
     from livechat import agent
@@ -477,13 +526,18 @@ def gate_prewarm():
           "bootstrap CALLS the pre-warm (asserted on the call, not on a comment)")
 
     pw = inspect.getsource(agent.prewarm_kg_worker)
-    # It must not be a no-op when the OTHER lane's flag is off — Wire's agent is gated by
-    # LC_AGENT_ENABLED, not CHAT_AGENT_LANE, and a pre-warm that silently does nothing is worse than
-    # none at all.
-    check("G14", "CHAT_AGENT_LANE" in pw and "_kg_worker_url" in pw,
-          "it falls back to warming directly when the chat lane's flag is off (never a silent no-op)")
-    check("G14", "copy_context" in pw,
-          "contextvars are copied into the thread (a bare thread would warm the WRONG workspace KG)")
+    check("G14", "_kg_tools_enabled" in pw,
+          "pre-warm is gated on whether the KG belt is actually in use")
+    if agent._kg_tools_enabled():
+        check("G14", "CHAT_AGENT_LANE" in pw and "_kg_worker_url" in pw,
+              "it falls back to warming directly when the chat lane's flag is off (never a silent no-op)")
+        check("G14", "copy_context" in pw,
+              "contextvars are copied into the thread (a bare thread would warm the WRONG workspace KG)")
+    else:
+        check("G14", "CHAT_AGENT_LANE" in pw and "_kg_worker_url" in pw,
+              "the KG warm path is still present for LC_AGENT_KG=1 (not deleted)")
+        check("G14", "copy_context" in pw,
+              "contextvars are copied into the thread when the KG path runs")
 
 
 def main():

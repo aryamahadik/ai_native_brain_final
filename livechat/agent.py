@@ -98,12 +98,24 @@ _tool_budget_checked = False
 def _resolve_budgets():
     """Raise STALL_SEC to the floor the TOOL budgets imply, and say so if an override sat below it.
 
-    The watchdog must never fire while a tool is still inside the budget its own layer granted it, so
-    the floor is `AGENT_KG_WORKER_BOOT_SEC + _RPC_TIMEOUT + margin` — the longest a single KG tool call
-    can legitimately block. Derived rather than hand-picked, because a hand-picked number is what put
-    a 75s watchdog over a 120s RPC. Lazy for the same reason as the check below (circular import).
+    When the KG belt is OFF (default), there is no cold worker — silence floor is a short model hang,
+    not boot+RPC. When KG is on, the floor is `AGENT_KG_WORKER_BOOT_SEC + _RPC_TIMEOUT + margin`.
     """
     global STALL_SEC, HARD_MAX_SEC
+    if not _kg_tools_enabled():
+        # Chat-summary belt: model + optional web. No kg_worker boot.
+        floor = float(os.environ.get("LC_AGENT_STALL_FLOOR_NO_KG", "90") or 90)
+        if STALL_SEC < floor:
+            print(f"[lc-agent] ⚠ LC_AGENT_STALL_SEC ({STALL_SEC:.0f}s) is BELOW the no-KG floor "
+                  f"({floor:.0f}s) — raising it so a short model hang is not killed early.",
+                  flush=True)
+            STALL_SEC = floor
+        elif STALL_SEC > floor and not (os.environ.get("LC_AGENT_STALL_SEC") or "").strip():
+            # Default was sized for KG (225); shrink for the conversation-only path.
+            STALL_SEC = floor
+        if HARD_MAX_SEC <= STALL_SEC:
+            HARD_MAX_SEC = max(STALL_SEC * 2.0, float(MAX_SEC) + 30.0)
+        return
     try:
         import server
         boot = float(getattr(server, "AGENT_KG_WORKER_BOOT_SEC", 90.0))
@@ -126,23 +138,13 @@ def _resolve_budgets():
 
 
 def _check_tool_budget_nesting():
-    """The TOOL side of the same nesting question — and the side that actually bit.
-
-    The original check only compared the MODEL timeout against the loop budget, which quietly implied
-    the model was the only thing that could take a long time. It is not: 16 of this belt's 19 tools are
-    KG tools, and a KG tool on a cold worker costs `AGENT_KG_WORKER_BOOT_SEC` (spawn + poll, server.py)
-    and then `_RPC_TIMEOUT` (agentloop/tools_kg) — 210s at the shipped defaults, against a 135s loop
-    budget inside a 150s run. `agentloop.run` checks its clock BETWEEN turns, so it cannot interrupt any
-    of that. The watchdog in `_run` now makes the overrun survivable; this makes it VISIBLE, because a
-    budget that silently cannot fit is exactly how this failed the first time.
-
-    Lazy, not at import: `server` imports livechat, so importing it at module scope is circular. Prints
-    at most once per process.
-    """
+    """Warn when a cold KG tool cannot fit inside the run budget. No-op when KG tools are off."""
     global _tool_budget_checked
     if _tool_budget_checked:
         return
     _tool_budget_checked = True
+    if not _kg_tools_enabled():
+        return
     try:
         import server
         boot = float(getattr(server, "AGENT_KG_WORKER_BOOT_SEC", 90.0))
@@ -196,33 +198,40 @@ def _publish(recips, payload):
 
 
 # ── tool belt ─────────────────────────────────────────────────────────────────
-def _tool_names():
-    """The Wire belt: READ-ONLY, and deliberately much smaller than the chat lane's 39.
+def _kg_tools_enabled() -> bool:
+    """KG tools are OPT-IN on Wire. Default OFF — chat-summary must not cold-boot the kg_worker.
 
-    A taggable agent in a shared channel already holds all three of {untrusted input, private data,
-    external communication}, so the belt is trimmed for BLAST RADIUS, not for speed (tool count was
-    measured to be irrelevant to latency: 5 tools 2.38s vs 35 tools 2.27s).
+    The previous default belt was ~16 KG tools. A cold worker boot was measured at >> the run budget
+    (90s poll + 120s RPC vs 150s run), so a plain `@Vernais hi` hung until the watchdog/RuntimeError
+    path. Opt in with LC_AGENT_KG=1 when the asker needs workspace data tools from Wire.
+    """
+    return os.environ.get("LC_AGENT_KG", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _tool_names():
+    """The Wire belt: READ-ONLY, conversation-first by default.
+
+    Default = channel tools only (lc_read_thread / lc_search_channel / propose_initiatives + optional
+    web + memory_search). KG tools only when LC_AGENT_KG=1.
 
     Excluded on purpose, each for a concrete reason:
-      deep_investigate  — spawns a subprocess whose progress cannot reach a channel (see the header),
-                          and its 900s ceiling is not a chat interaction.
-      show_widget /     — pure event emitters; Wire has no renderer for them.
-      ask_user_input
-      conversation_search / recent_chats — these read the AI-CHAT tables, so a channel agent using them
-                          would surface the asker's PRIVATE chat history into a shared room.
-      write_artifact / read_artifact / investigation_read / web_scrape_* / code tools — all bound to the
-                          chat lane's process-global turn stamp, and none has a meaning here.
-      memory_write      — writes facts through a path that bypasses the identity-assertion guard; an
-                          unguarded write door drivable in plain English by any channel member is not
-                          acceptable.
+      deep_investigate  — spawns a subprocess whose progress cannot reach a channel, and its 900s
+                          ceiling is not a chat interaction.
+      show_widget / ask_user_input — pure event emitters; Wire has no renderer for them.
+      conversation_search / recent_chats — AI-CHAT tables; would surface private chat into a room.
+      write_artifact / read_artifact / investigation_read / web_scrape_* / code tools — chat-lane only.
+      memory_write — bypasses the identity-assertion guard.
     """
     import agentloop
     reg = agentloop.registry
-    names = ["graph_search", "kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
-             "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup",
-             "kg_who_is", "search_docs", "read_doc", "platform_lookup",
-             "search_integration_registry", "memory_search",
-             "lc_read_thread", "lc_search_channel", "propose_initiatives"]
+    names = ["lc_read_thread", "lc_search_channel", "propose_initiatives", "memory_search"]
+    if _kg_tools_enabled():
+        names = [
+            "graph_search", "kg_sample", "kg_count", "kg_breakdown", "kg_classify", "field_index",
+            "distinct_field_values", "kg_search_records", "kg_multi_search", "data_lookup",
+            "kg_who_is", "search_docs", "read_doc", "platform_lookup",
+            "search_integration_registry",
+        ] + names
     try:
         import webtool
         if webtool.web_enabled():
@@ -238,6 +247,9 @@ def _asker_can_use(asker_id, workspace_id):
 
     Runs FIRST, because a permission refusal delivered after eight seconds of "Thinking…" reads as a
     crash. Fails CLOSED on an unexpected error: no permission answer means no run.
+
+    `data.view` is required ONLY when the KG belt is on — chat-summary answers from the channel
+    transcript and must not refuse a member who can chat but cannot view the graph.
     """
     if os.environ.get("LC_AGENT_AUTHZ", "1") != "1":
         return True, ""
@@ -247,7 +259,7 @@ def _asker_can_use(asker_id, workspace_id):
         if "chat.use" not in perms:
             return False, ("AI features aren't enabled on your seat, so I can't answer here. An admin "
                            "can change that in Settings → Members.")
-        if "data.view" not in perms:
+        if _kg_tools_enabled() and "data.view" not in perms:
             return False, ("You don't have data access in this workspace, so I can't look anything up "
                            "for you.")
         return True, ""
@@ -335,8 +347,8 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
     # meant the tool wrote to one and the reply-writer read the other — a card that was correctly
     # built and then silently dropped.
     turn = {"scope": scope, "parent_id": parent_id, "thread_id": thread_id,
-            "asker_id": (asker or {}).get("id"), "db": db,
-            "source_message_id": source_message_id}
+            "asker_id": (asker or {}).get("id"), "asker": dict(asker or {}),
+            "db": db, "source_message_id": source_message_id}
     token = _TURN.set(turn) if _TURN else None
     author = ident.agent_author()
     placeholder = None
@@ -444,13 +456,12 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         spec, model_key = _spec()
         import agentloop
         from agentloop import prompts
-        # BIND THE KG TOOLS TO THE RESIDENT WORKER. Without this every kg_* call returns a
-        # [TOOL ERROR] and the model — correctly — reports that the data worker is unreachable,
-        # which reads like an infrastructure outage when it is actually an unbound tool.
-        # `_ensure_agent_bound` is lazy and idempotent (the chat lane calls it per turn), and it
-        # installs `want_db_fn=_active_kg_db_name`, which resolves from the contextvar THIS thread
-        # already set — so the worker's per-RPC guard still rejects a wrong-workspace worker.
-        _ensure_kg_tools_bound()
+        # BIND THE KG TOOLS only when the belt includes them. Default Wire is conversation-only —
+        # cold-booting the kg_worker here was the measured cause of `@Vernais hi` hanging past the
+        # run budget and surfacing as RuntimeError / watchdog text.
+        tools = _tool_names()
+        if _kg_tools_enabled() and any(n.startswith("kg_") or n == "graph_search" for n in tools):
+            _ensure_kg_tools_bound()
 
         system = prompts.assemble(lane="livechat")
         convo = built["text"]
@@ -461,13 +472,27 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         msgs.append({"role": "system", "content": who})
         msgs.append({"role": "user", "content": request})
         print(f"[lc-agent] run {run['id'][:12]} model={model_key} ctx={built['tokens']}tok "
-              f"layers={built['stats'].get('order')} tools={len(_tool_names())}", flush=True)
+              f"layers={built['stats'].get('order')} tools={len(tools)} "
+              f"window={built['stats'].get('window', {}).get('mode')}", flush=True)
 
         # ── the loop ─────────────────────────────────────────────────────────
         cancel = _cancel_for(mid, workspace_id)
         answer_parts, errored, exhausted = [], False, False
-        for ev in agentloop.run(spec, msgs, tool_names=_tool_names(), trace=[],
-                                cancel_fn=cancel, max_turns=MAX_TURNS, max_sec=LOOP_MAX_SEC):
+        try:
+            loop_iter = agentloop.run(spec, msgs, tool_names=tools, trace=[],
+                                      cancel_fn=cancel, max_turns=MAX_TURNS, max_sec=LOOP_MAX_SEC)
+        except RuntimeError as e:
+            # Provider connect / HTTP / upstream failures raise RuntimeError (webtool/providers).
+            # Surfacing the class name alone ("RuntimeError") is useless in a shared channel.
+            print(f"[lc-agent] provider failed before stream: {e}", flush=True)
+            if _claim():
+                _finish(mid,
+                        "_I couldn't reach the model just now — try again in a moment._",
+                        recips, scope, parent_id, db=db, status="error", steps=steps)
+                store.set_agent_run(run["id"], target=db, status="error",
+                                    error=f"RuntimeError: {e}", model=model_key)
+            return
+        for ev in loop_iter:
             # LIVENESS, recorded before anything is filtered. EVERY event counts, including the
             # `reasoning` deltas this lane otherwise drops — they are hundreds-per-turn noise for a
             # channel but they are perfectly good PROOF the run is alive, and the watchdog's whole job
@@ -558,8 +583,11 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
         try:
             if _claim():
                 if placeholder:
-                    _finish(placeholder["id"],
-                            f"_Something went wrong on my side ({type(e).__name__})._",
+                    # RuntimeError is almost always the provider layer — say that, don't leak the class.
+                    body = ("_I couldn't reach the model just now — try again in a moment._"
+                            if isinstance(e, RuntimeError) else
+                            "_Something went wrong on my side. Try asking again in a moment._")
+                    _finish(placeholder["id"], body,
                             recips, scope, parent_id, db=db, status="error", steps=steps)
                 store.set_agent_run(run["id"], target=db, status="error",
                                     error=f"{type(e).__name__}: {e}")
@@ -583,21 +611,15 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 def prewarm_kg_worker():
-    """Boot this workspace's KG worker when the WIRE UI OPENS, not when someone tags the agent.
+    """Boot this workspace's KG worker when the WIRE UI OPENS (no-op when KG tools are off).
 
-    THE GAP THIS CLOSES. The AI-chat lane already does exactly this from `/api/chat/threads` — the
-    worker loads the KG + EmbeddingGemma in a separate process and that costs real time, so it is
-    started while the user is still reading and typing. Wire never did, even though its belt is mostly
-    KG tools. So the FIRST tag after a server restart was the thing that paid the cold boot, and it
-    cannot outlast it: `_kg_worker_url` gives up at AGENT_KG_WORKER_BOOT_SEC (90s) while a cold boot on
-    a real graph was MEASURED at 367s here. Every kg_* call in that window returns [TOOL ERROR], so the
-    agent answers ungrounded or not at all — while the spawned worker carries on loading and the NEXT
-    tag, minutes later, works perfectly. That is what made this look intermittent rather than broken.
-
-    Giving up the poll does NOT cancel the spawn, and that is the whole point: the head start survives.
-
-    Best-effort by construction — a failure here must never affect opening a channel.
+    When `LC_AGENT_KG=0` (default) Vernais is conversation-only — no cold torch load. When KG is on:
+    the AI-chat lane already warms from `/api/chat/threads`; Wire must too, or the FIRST tag after a
+    restart pays a cold boot it cannot outlast (worker boot was MEASURED at 367s here vs a 90s poll).
+    Best-effort — a failure here must never affect opening a channel.
     """
+    if not _kg_tools_enabled():
+        return
     if not ident.enabled():
         return
     try:

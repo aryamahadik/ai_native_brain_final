@@ -569,15 +569,19 @@ LC_STYLE = (
 
 LC_SCOPE = (
     "WHERE YOU ARE. You can only read the ONE conversation you were mentioned in; you have no access to "
-    "other channels, other people's direct messages, or another workspace. `lc_read_thread` pages this "
-    "conversation and `lc_search_channel` searches its full history by meaning — use the search when "
-    "someone refers to an earlier discussion, decision, or link you were not given. End-to-end encrypted "
-    "direct messages are unreadable to you by design; if asked about one, say so.\n"
+    "other channels, other people's direct messages, or another workspace. The prompt already includes "
+    "the conversation window you need: if the asker named a date (\"yesterday\", \"July 12\", "
+    "\"2026-07-12\"), you were given that day's messages (capped at 50); otherwise you were given the "
+    "last 50 messages. Answer from that window first. Use `lc_read_thread` only to page further inside "
+    "THIS conversation, and `lc_search_channel` only when they point at something older that is not in "
+    "the window. End-to-end encrypted direct messages are unreadable to you by design; if asked about "
+    "one, say so.\n"
     "YOU ANSWER WITH THE ASKER'S ACCESS, NOT YOUR OWN. Every data tool runs under the permissions of the "
     "person who mentioned you. If a tool comes back empty or refuses, that is the real answer for that "
     "person — report it honestly, never work around it and never guess what the data 'probably' says.\n"
     "ONE REPLY PER MENTION. Do the work, then post one answer. Don't ask a clarifying question when a "
-    "reasonable reading exists — make the reasonable reading, say which one you took, and answer.")
+    "reasonable reading exists — make the reasonable reading, say which one you took, and answer. "
+    "A greeting or short chat question gets a short human reply — do not run tools for \"hi\".")
 
 _BLOCKS = {
     "identity": IDENTITY, "decide": DECIDE, "tool_use": TOOL_USE, "grounding": GROUNDING,
