@@ -29,9 +29,13 @@ import re
 from fastapi import Request
 from pydantic import BaseModel
 
-from . import analysis, render
+from . import analysis, generic, render
 
 MAX_BYTES = 32 * 1024 * 1024        # a review scrape larger than this is not a review scrape
+# Models no longer pay this context cost: document rendering starts from original storage bytes.
+# Keep a generous one-million-character source ceiling, then let `insights.document` enforce its
+# separate 1.8 MB final-artifact ceiling with a visible notice if a pathological source exceeds it.
+MAX_DOCUMENT_SOURCE_CHARS = 1_000_000
 _RECORDISH = ("text", "review", "comment", "body", "content", "message",
               "rating", "stars", "score", "title", "summary")
 
@@ -51,6 +55,31 @@ class ReportReq(BaseModel):
     cohorts: dict | None = None
     title: str = ""
     draft_id: str = ""
+
+
+class AttachmentProfileReq(BaseModel):
+    """A tiny, server-derived description of one stored attachment.
+
+    The chat route uses this before it gives a model any artifact-writing tool.  It deliberately
+    contains metadata and counts only: attachment bodies are untrusted data and must never become
+    a second prompt, nor be copied back through a model tool result.
+    """
+    attachment_id: str = ""
+
+
+class DocumentReq(BaseModel):
+    attachment_id: str = ""
+    title: str = ""
+    draft_id: str = ""
+
+
+_STRUCTURED_EXTS = {
+    "json", "jsonl", "ndjson", "csv", "tsv", "tab", "xlsx", "xls", "xlsm", "ods", "numbers",
+}
+_DOCUMENT_EXTS = {
+    "md", "markdown", "mdx", "txt", "rtf", "doc", "docx", "docm", "odt", "pdf", "html", "htm",
+    "ppt", "pptx", "odp", "epub", "pages",
+}
 
 
 def _csv_records(text: str, *, delim: str | None = None) -> list[dict] | None:
@@ -140,16 +169,22 @@ def _parse_records(raw: bytes, *, name: str = "", ext: str = "", mime: str = "")
                 return data, None
             if any(k in data for k in _RECORDISH):
                 return [data], None
-            return None, ("that JSON has no list of records (expected a top-level array, or a key "
-                          "like items/reviews/results/data/records)")
+            # A general data artifact can still faithfully show a mapping/configuration document.
+            # It is not a review corpus, but making the user export/re-shape a valid JSON object
+            # just to obtain a readable artifact is needless friction. `insights.generic` handles
+            # the no-record case; the review-specific measure path is selected only when ratings
+            # are actually present.
+            return data, None
         if isinstance(data, list):
             return data, None
         return None, "that JSON is not a list of records"
     except json.JSONDecodeError:
         pass
 
-    # 2. JSONL
-    jl = _jsonl_records(text)
+    # 2. JSONL.  Do not try this on arbitrary prose: a document with a brace-heavy example is a
+    # document, not an accidental data export.
+    is_jsonl = ext in ("jsonl", "ndjson") or "jsonl" in (mime or "") or "ndjson" in (mime or "")
+    jl = _jsonl_records(text) if is_jsonl else None
     if jl is not None:
         # Flatten a list-of-lists edge case into one list of dicts when every line is a dict.
         if all(isinstance(x, dict) for x in jl):
@@ -157,13 +192,15 @@ def _parse_records(raw: bytes, *, name: str = "", ext: str = "", mime: str = "")
         if len(jl) == 1 and isinstance(jl[0], list):
             return jl[0], None
 
-    # 3. CSV / TSV — by extension first, then a light sniff.
+    # 3. CSV / TSV — extension/MIME only.  The old comma-and-newline fallback turned the supplied
+    # 60 KB Markdown guide into 985 imaginary CSV rows simply because prose contains commas.  This
+    # parser is an authority for measured counts, so false positives are worse than a clear export
+    # hint.
     if ext in ("tsv", "tab") or "tab-separated" in (mime or ""):
         rows = _csv_records(text, delim="\t")
         if rows:
             return rows, None
-    if ext in ("csv",) or "csv" in (mime or "") or (
-            text.count(",") >= 2 and "\n" in text and not text.lstrip().startswith("<")):
+    if ext in ("csv",) or "csv" in (mime or ""):
         rows = _csv_records(text, delim=",")
         if rows:
             return rows, None
@@ -171,16 +208,21 @@ def _parse_records(raw: bytes, *, name: str = "", ext: str = "", mime: str = "")
         if rows:
             return rows, None
 
-    # 4. Markdown table (xlsx/docx text extractors).
-    md = _md_table_records(text)
-    if md:
-        return md, None
+    # 4. Markdown table.  This is opt-in by source type; an ordinary `.md` is normally a
+    # document-artifact request and the preflight routes it there before this function is reached.
+    if ext in ("md", "markdown", "mdx") or "markdown" in (mime or ""):
+        md = _md_table_records(text)
+        if md:
+            return md, None
 
     # 5. Office / PDF: try the shared extractor, then re-parse its text.
-    if ext in ("xlsx", "xls", "ods", "docx", "odt", "pdf", "numbers"):
+    if ext in ("xlsx", "xls", "xlsm", "ods", "docx", "odt", "pdf", "numbers"):
         try:
             from chat_files import extract_text as _extract
-            got = _extract(name or f"file.{ext}", raw, mime=mime or "")
+            # `chat_files.extract_text` takes exactly (filename, bytes).  Passing the old `mime=`
+            # keyword raised TypeError and was swallowed by this broad safety boundary, making every
+            # spreadsheet look unreadable even when extraction was available.
+            got = _extract(name or f"file.{ext}", raw)
             if got and got.get("ok") and (got.get("text") or "").strip():
                 body = str(got["text"])
                 try:
@@ -202,8 +244,20 @@ def _parse_records(raw: bytes, *, name: str = "", ext: str = "", mime: str = "")
                   "(or an export of your spreadsheet as CSV/JSON).")
 
 
-def _load(request: Request, item_id: str):
-    """Stored bytes → parsed record collection. Returns (data, error_string)."""
+def _source_ext(rec: dict) -> str:
+    ext = str(rec.get("ext") or "").lower().lstrip(".")
+    if not ext and "." in str(rec.get("name") or ""):
+        ext = str(rec.get("name") or "").rsplit(".", 1)[-1].lower()
+    return ext
+
+
+def _load_source(request: Request, item_id: str):
+    """Read one original stored attachment after the normal workspace/ownership checks.
+
+    Keeping this beneath both the data and document endpoints is the reliability boundary: neither
+    renderer ever relies on the model-visible attachment extraction (which is intentionally capped
+    for context safety).  Return a small source descriptor, never expose raw bytes in an API result.
+    """
     item_id = (item_id or "").strip()
     if not item_id:
         return None, "no attachment id was given"
@@ -237,11 +291,180 @@ def _load(request: Request, item_id: str):
         return None, "the stored bytes for that file are unreadable"
     if len(raw) > MAX_BYTES:
         return None, f"that file is {len(raw) // 1024 // 1024} MB — too large to analyse"
-    return _parse_records(raw, name=str(rec.get("name") or ""),
-                          ext=str(rec.get("ext") or ""), mime=str(rec.get("mime") or ""))
+    return {
+        "raw": raw,
+        "name": str(rec.get("name") or ""),
+        "ext": _source_ext(rec),
+        "mime": str(rec.get("mime") or ""),
+    }, None
+
+
+def _load(request: Request, item_id: str):
+    """Stored bytes → parsed record collection. Returns (data, error_string)."""
+    source, err = _load_source(request, item_id)
+    if err:
+        return None, err
+    return _parse_records(source["raw"], name=source["name"], ext=source["ext"], mime=source["mime"])
+
+
+def _profile_source(source: dict) -> dict:
+    """Classify an attachment by its declared format, then validate structured bytes.
+
+    Do not inspect arbitrary body strings for words such as ``rating`` or ``text``.  Those appear
+    in docs, code examples, and prompts.  File format tells us which bounded renderer may safely
+    read the original; parse validation then tells us whether the claimed structured file is usable.
+    """
+    ext = str(source.get("ext") or "").lower().lstrip(".")
+    mime = str(source.get("mime") or "").lower()
+    out = {
+        "name": str(source.get("name") or "attachment"),
+        "ext": ext,
+        "mime": mime,
+        "bytes": len(source.get("raw") or b""),
+    }
+    # A known filename extension wins over a browser's occasionally generic/mistyped MIME value.
+    # E.g. a `.md` sent as `application/json` is still a document, while `.csv` sent as
+    # `text/plain` is still a structured export.
+    if ext in _DOCUMENT_EXTS:
+        return {"ok": True, "kind": "document", **out}
+    structured = ext in _STRUCTURED_EXTS or "json" in mime or "csv" in mime or "spreadsheet" in mime
+    if structured:
+        data, error = _parse_records(source["raw"], name=out["name"], ext=ext, mime=mime)
+        if error:
+            return {"ok": False, "kind": "unsupported", **out, "error": error}
+        records, _ = analysis.load_records(data)
+        return {"ok": True, "kind": "records", **out, "record_count": len(records)}
+    if "markdown" in mime or mime.startswith("text/"):
+        return {"ok": True, "kind": "document", **out}
+    return {
+        "ok": False,
+        "kind": "unsupported",
+        **out,
+        "error": "that attachment is not a supported document or structured-data format",
+    }
+
+
+def _measured_findings(data: object, *, themes: dict | None = None,
+                       praise: dict | None = None, cohorts: dict | None = None) -> tuple[dict, dict]:
+    """Choose the renderer from facts in the full attachment, never from the model's request.
+
+    Star-rated corpora keep the specialised review evidence pipeline.  Other valid structured
+    data uses the generic profiler rather than falling into a review template with empty cohorts.
+    The returned probe remains useful to the model for any optional narrative direction.
+    """
+    probe = analysis.probe(data)
+    if probe.get("n_rated"):
+        findings = analysis.measure(data, themes=themes, praise=praise, cohorts=cohorts)
+        findings["kind"] = "reviews"
+    else:
+        findings = generic.profile(data)
+        findings["kind"] = "dataset"
+    findings["quality_flags"] = probe.get("quality_flags") or []
+    return probe, findings
+
+
+def _document_source(source: dict) -> tuple[str | None, dict, str | None]:
+    """Extract document text without routing it through the model-visible attachment cap."""
+    raw = source.get("raw") or b""
+    ext = str(source.get("ext") or "").lower().lstrip(".")
+    name = str(source.get("name") or f"document.{ext or 'txt'}")
+
+    # Markdown/plain text are already the highest-fidelity source.  Do not send them through an
+    # office extractor that may shorten/reflow them; the document renderer has its own explicit,
+    # much larger source/output guards and marks a cap visibly in the artifact.
+    if ext in {"md", "markdown", "mdx", "txt", "log", "rst"}:
+        text = raw.decode("utf-8", errors="replace")
+        return text, {"source_truncated": False, "source_total_chars": len(text)}, None
+
+    try:
+        from chat_files import extract_text as _extract
+        got = _extract(name, raw)
+    except Exception as e:                                   # noqa: BLE001
+        return None, {}, f"could not read the document ({type(e).__name__})"
+    if not got or not got.get("ok") or not str(got.get("text") or "").strip():
+        return None, {}, str((got or {}).get("error") or "could not extract readable text from that document")
+    text = str(got["text"])
+    # An extractor cap is honest only when it reaches the rendered page as a notice.  The original
+    # character count is unavailable after a third-party extractor truncates, so leave it None
+    # rather than invent a total.
+    return text, {
+        "source_truncated": bool(got.get("truncated")),
+        "source_total_chars": None,
+    }, None
 
 
 def register(app):
+    @app.post("/api/insights/attachment-profile")
+    def insights_attachment_profile(request: Request, req: AttachmentProfileReq):
+        """Return a bounded format classification for the chat artifact router.
+
+        This endpoint intentionally returns no source text.  It is a preflight capability check,
+        not a way to re-inject attachment contents into a model context.
+        """
+        source, err = _load_source(request, req.attachment_id)
+        if err:
+            return {"ok": False, "kind": "unsupported", "error": err}
+        return _profile_source(source)
+
+    @app.post("/api/insights/document")
+    def insights_document(request: Request, req: DocumentReq):
+        """Render a stored document into one bounded, self-contained HTML artifact.
+
+        The caller supplies presentation metadata only.  Source is loaded and rendered entirely
+        here, which closes the timeout class where a model had to serialise a long document as a
+        single native tool-call argument before any renderer could start.
+        """
+        source, err = _load_source(request, req.attachment_id)
+        if err:
+            return {"ok": False, "error": err}
+        profile = _profile_source(source)
+        if profile.get("kind") != "document":
+            return {
+                "ok": False,
+                "error": "that attachment is structured data; use the data-artifact pipeline instead",
+            }
+        text, meta, err = _document_source(source)
+        if err or text is None:
+            return {"ok": False, "error": err or "could not read the document"}
+        try:
+            from . import document
+            html, receipt = document.build_with_meta(
+                text,
+                filename=source["name"],
+                title=req.title,
+                source_truncated=bool(meta.get("source_truncated")),
+                source_total_chars=meta.get("source_total_chars"),
+                max_source_chars=MAX_DOCUMENT_SOURCE_CHARS,
+            )
+        except Exception as e:                               # noqa: BLE001
+            print(f"[insights] document render failed: {type(e).__name__}: {e}", flush=True)
+            return {"ok": False, "error": f"could not render the document ({type(e).__name__})"}
+
+        try:
+            from pages import html_artifacts as _hart
+            res = _hart.create(
+                html,
+                title=receipt.get("title") or req.title or "Document",
+                draft_id=req.draft_id or "",
+            )
+        except Exception as e:                               # noqa: BLE001
+            print(f"[insights] document store failed: {type(e).__name__}: {e}", flush=True)
+            return {"ok": False, "error": f"could not store the document ({type(e).__name__})"}
+        if not res or res.get("error"):
+            error = (res or {}).get("error") or "could not store the document"
+            print(f"[insights] document store REJECTED: {error} | {len(html)} chars", flush=True)
+            return {"ok": False, "error": error}
+        art = {k: res[k] for k in ("id", "title", "bytes", "rev") if k in res}
+        return {
+            "ok": True,
+            "artifact": art,
+            "artifact_id": art.get("id"),
+            "title": art.get("title") or receipt.get("title"),
+            "bytes": art.get("bytes") if art.get("bytes") is not None else len(html.encode("utf-8")),
+            # A receipt is useful for chat logs/debugging but intentionally has no source body.
+            "receipt": receipt,
+        }
+
     @app.post("/api/insights/analyze")
     def insights_analyze(request: Request, req: AnalyzeReq):
         """Stage 1+3 — probe the schema, flag the data, and COUNT. No interpretation."""
@@ -249,12 +472,12 @@ def register(app):
         if err:
             return {"ok": False, "error": err}
         try:
-            p = analysis.probe(data)
-            f = analysis.measure(data, themes=req.themes, praise=req.praise, cohorts=req.cohorts)
+            p, f = _measured_findings(
+                data, themes=req.themes, praise=req.praise, cohorts=req.cohorts,
+            )
         except Exception as e:                               # noqa: BLE001
             print(f"[insights] analyze failed: {type(e).__name__}: {e}", flush=True)
             return {"ok": False, "error": f"analysis failed ({type(e).__name__})"}
-        f["quality_flags"] = p.get("quality_flags") or []
         return {"ok": True, "probe": p, "findings": f}
 
     @app.post("/api/insights/report")
@@ -266,10 +489,10 @@ def register(app):
         if not isinstance(req.narrative, dict) or not req.narrative:
             return {"ok": False, "error": "no narrative was supplied"}
         try:
-            p = analysis.probe(data)
-            f = analysis.measure(data, themes=req.themes, praise=req.praise, cohorts=req.cohorts)
-            f["quality_flags"] = p.get("quality_flags") or []
-            html = render.build(f, req.narrative)
+            _p, f = _measured_findings(
+                data, themes=req.themes, praise=req.praise, cohorts=req.cohorts,
+            )
+            html = render.build(f, req.narrative) if f.get("kind") == "reviews" else generic.build(f, req.narrative)
         except ValueError as e:                              # unfilled placeholder — a real defect
             print(f"[insights] render rejected: {e}", flush=True)
             return {"ok": False, "error": str(e)}

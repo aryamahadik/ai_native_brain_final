@@ -26,6 +26,7 @@ LC_AGENT_AUTHZ (asker-permission enforcement, default 1).
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import threading
@@ -79,8 +80,8 @@ MAX_STEPS_SHOWN = int(os.environ.get("LC_AGENT_MAX_STEPS", "24"))
 # explicit request into the proposal workflow; it never chooses a target or writes an initiative.  Both
 # of those remain visible, human-confirmed choices on the card.
 _INITIATIVE_CAPTURE_RX = re.compile(
-    r"\b(?:initiative|initiatives)\b.*\b(?:attac+h\w*|add|link|file|capture|create|make|start|track|put)\b"
-    r"|\b(?:attac+h\w*|add|link|file|capture|create|make|start|track|put)\b.*\b(?:initiative|initiatives)\b",
+    r"\b(?:initiative|initiatives)\b.*\b(?:attac+h\w*|add|link|file|capture|create|make|start|track|put|send)\b"
+    r"|\b(?:attac+h\w*|add|link|file|capture|create|make|start|track|put|send)\b.*\b(?:initiative|initiatives)\b",
     re.IGNORECASE,
 )
 
@@ -88,6 +89,38 @@ _INITIATIVE_CAPTURE_RX = re.compile(
 def _initiative_capture_requested(text):
     """Whether a @Vernais mention explicitly asks to create/attach an initiative proposal."""
     return bool(_INITIATIVE_CAPTURE_RX.search((text or "").strip()))
+
+
+def _strip_tool_call_payloads(text):
+    """Remove complete bare tool-call JSON objects before a Wire reply is persisted.
+
+    Agentloop normally salvages these calls, but Wire owns the final display boundary: a hot-reloaded
+    loop or fallback provider must never show ``{\"tool\": ..., \"args\": ...}`` to teammates. Ordinary
+    JSON explanations survive because only objects with both a call name and arguments are removed.
+    """
+    source = text or ""
+    dec, pos, keep, removed = json.JSONDecoder(), 0, [], False
+    while pos < len(source):
+        start = source.find("{", pos)
+        if start < 0:
+            keep.append(source[pos:])
+            break
+        keep.append(source[pos:start])
+        try:
+            obj, end = dec.raw_decode(source, start)
+        except Exception:
+            keep.append("{")
+            pos = start + 1
+            continue
+        is_call = (isinstance(obj, dict)
+                   and bool(obj.get("tool") or obj.get("name") or obj.get("function"))
+                   and any(k in obj for k in ("args", "arguments", "input", "parameters")))
+        if is_call:
+            removed = True
+        else:
+            keep.append(source[start:end])
+        pos = end
+    return "".join(keep).strip(), removed
 
 
 def _tool_mode_enabled() -> bool:
@@ -571,7 +604,11 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
                 stopped = True
                 break
 
-        answer = "".join(answer_parts).strip()
+        answer, removed_tool_payload = _strip_tool_call_payloads("".join(answer_parts))
+        # A response made exclusively of internal calls is not an answer. Keep the failure internal
+        # and use the normal friendly retry copy below; raw tool JSON must never be the last thing a
+        # shared channel sees.
+        errored = errored or (removed_tool_payload and not answer)
         if stopped:
             if _claim():
                 body = (answer + "\n\n_Stopped._") if answer else "_Stopped._"

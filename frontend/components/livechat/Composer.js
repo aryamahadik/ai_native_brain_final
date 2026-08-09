@@ -195,6 +195,23 @@ export default function Composer({
     const content = text.trim();
     if (!content && !atts.length) return;
     const { mentions, mention_everyone } = computeMentions(text);
+    // Clear as soon as the message has been accepted into the optimistic send queue. Waiting for the
+    // HTTP response made Enter look broken on a slow server: the message was already visible in the
+    // conversation, but its draft stayed in the composer until the request finished. Keep a snapshot
+    // so a rejected send is recoverable, without overwriting text the user starts typing meanwhile.
+    const draft = { text, atts, tags, mentionIds: new Set(mentionIds.current) };
+    const clearDraft = () => {
+      setText(''); setAtts([]); setTags([]); mentionIds.current = new Set();
+      if (taRef.current) taRef.current.style.height = 'auto';
+    };
+    const restoreDraft = () => {
+      setText((current) => current || draft.text);
+      setAtts((current) => current.length ? current : draft.atts);
+      setTags((current) => current.length ? current : draft.tags);
+      if (!mentionIds.current.size) mentionIds.current = draft.mentionIds;
+      if (taRef.current) requestAnimationFrame(() => { if (taRef.current) taRef.current.style.height = 'auto'; autogrow(); });
+    };
+    clearDraft();
     // TAGGING FEEDBACK. The message posts immediately, but each tagged initiative is then
     // CLASSIFIED server-side (tens of seconds) before the signal shows up on the ticket. Without a
     // word on screen the user cannot tell that from nothing happening, so say what is running.
@@ -205,19 +222,18 @@ export default function Composer({
       try {
         const sent = await onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
           tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name, human_id: t.human_id || '' })), reply_to: replyTo ? replyTo.id : '' });
-        if (!sent) { prog.error('Could not attach to the initiative'); return; }
+        if (!sent) { prog.error('Could not attach to the initiative'); restoreDraft(); return; }
         prog.success(`Message tagged — filing the signal with ${tags.length} initiative${tags.length === 1 ? '' : 's'} now`);
       } catch (e) {
         prog.error(e?.message || 'Could not attach to the initiative');
+        restoreDraft();
         return;
       }
     } else {
       const sent = await onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
         tagged_initiatives: [], reply_to: replyTo ? replyTo.id : '' });
-      if (!sent) return;
+      if (!sent) { restoreDraft(); return; }
     }
-    setText(''); setAtts([]); setTags([]); mentionIds.current = new Set();
-    if (taRef.current) taRef.current.style.height = 'auto';
     if (onCancelReply) onCancelReply();
     startCooldown();
   };

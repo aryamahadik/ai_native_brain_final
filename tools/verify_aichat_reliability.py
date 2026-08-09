@@ -164,7 +164,7 @@ def g1_g2_error_surfacing(src: str, raw: str) -> None:
         "explainError accepts unknown, not Error",
         # Optional second ctx arg (preferDataPipeline) is fine — the invariant is
         # the first parameter stays unknown so a non-Error value cannot throw here.
-        re.search(r"function explainError\(error:\s*unknown\b", src) is not None,
+        re.search(r"function explainError\(\s*error:\s*unknown\b", src) is not None,
     )
 def g3_prologue_guard(src: str) -> None:
     print("\nG3 — no throw can escape the handler as an unparseable 500")
@@ -418,7 +418,7 @@ def g15_insight_pipeline(src: str) -> None:
         ok("it ranks by damage per effort, not theme size", "damage per unit of effort" in blk.lower()
            or "DAMAGE PER UNIT OF EFFORT" in blk)
 
-    # Frontend must treat build_report like render_html for preview / grouping / investigation attach.
+    # Frontend must treat server-rendered reports/documents like render_html for preview / grouping.
     draft = read(os.path.join(ROOT, "frontend", "components", "assistant-ui", "page-draft-card.tsx"))
     ok("PageDraftFooter opens build_report as an HTML artifact",
        'toolName === "build_report"' in draft or 'p.toolName === "build_report"' in draft)
@@ -428,6 +428,17 @@ def g15_insight_pipeline(src: str) -> None:
        or "build_report" in base)
     ok("build_report is registered in the tool UI",
        'toolName: "build_report"' in base)
+    ok("build_document is registered as the same HTML artifact",
+       re.search(r"build_document: tool\(\{", src) is not None
+       and 'toolName: "build_document"' in base
+       and "build_document" in draft)
+    ok("attachment artifact turns keep source bodies out of model context",
+       "compactAttachmentBodiesForArtifact" in src
+       and "modelMessages = attachmentArtifactMode" in src
+       and "withoutAttachments(p.text)" in src)
+    ok("attachment artifact revisions use a stable thread+file key",
+       "function attachmentArtifactDraftId(" in src
+       and "attachmentArtifactDraftId(messages, attachmentId, attachmentArtifactMode)" in src)
 
     # ── render_html must DECLINE data, or the model will quietly go back to writing dashboards ───
     r = re.search(r"render_html: tool\(\{[\s\S]*?\n    \}\),", src)
@@ -437,17 +448,21 @@ def g15_insight_pipeline(src: str) -> None:
            "NOT FOR A DATA FILE" in r.group(0) and "analyze_data" in r.group(0))
         # Soft description alone is not enough: the timeout hits WHILE streaming the html
         # argument, before execute — so the turn must also refuse in execute AND strip the tool.
-        ok("render_html hard-refuses on a data-report turn",
-           "blockHtmlForData" in r.group(0)
-           and "Do NOT write HTML by hand" in r.group(0))
+        ok("render_html hard-refuses while a bounded attachment renderer is active",
+           "attachmentArtifactMode" in r.group(0)
+           and "Do NOT write HTML by hand" in r.group(0)
+           and "Call build_document" in r.group(0))
     ok("the system prompt teaches the pipeline",
        "ANALYSING AN ATTACHED DATA FILE" in src and "analyze_data" in src)
     ok("and warns off the file's own sentiment field", "sentiment` field" in src)
 
     # ── HARD STEER: prompt + force first tool + strip render_html from later steps ───────────────
-    ok("a data-report turn is detected from the attachment shape",
-       "attachmentLooksLikeRecords" in src and "wantsAttachedDataReport" in src
-       and "dataReportTurn" in src)
+    ok("an artifact turn is classified from original stored bytes, not attachment text regexes",
+       "wantsAttachmentArtifact" in src
+       and "profileAttachment" in src
+       and '"/api/insights/attachment-profile"' in src
+       and "attachmentArtifactMode" in src
+       and "attachmentLooksLikeRecords" not in src)
     ok("an absolute directive is injected for that turn",
        "DATA_ATTACHMENT_DIRECTIVE" in src
        and "NEVER call render_html this turn" in src)
@@ -456,15 +471,11 @@ def g15_insight_pipeline(src: str) -> None:
            r"toolChoice:\s*\{\s*type:\s*[\"']tool[\"'][\s\S]{0,80}?toolName:\s*[\"']analyze_data[\"']",
            src,
        ) is not None)
-    # Typed form: `filter((n): n is Exclude<ToolName, "render_html"> => n !== "render_html")`
-    # — the type predicate is required for prepareStep's activeTools union; match the
-    # exclusion itself, not a hand-kept untyped lambda that tsc would reject.
-    ok("later steps strip render_html from activeTools",
-       re.search(
-           r"filter\(\s*\(n\)(?::[^=]*)?=>\s*n\s*!==\s*[\"']render_html[\"']",
-           src,
-       ) is not None
-       and "dataReportTools" in src)
+    ok("later steps use explicit bounded artifact-tool allow-lists",
+       'activeTools: ["analyze_data"]' in src
+       and 'activeTools: ["build_report"]' in src
+       and re.search(r'const documentArtifactTools\s*=\s*\["build_document"\]', src) is not None
+       and "activeTools: documentArtifactTools" in src)
     ok("a data-report timeout names the pipeline, not 'file too big'",
        "preferDataPipeline" in src
        and "analyze_data then build_report" in src)
@@ -542,7 +553,21 @@ def g15_insight_pipeline(src: str) -> None:
     # ⚠️ RE-MEASURING is the anti-drift property. If the report trusted numbers handed in by the
     #   model, a hallucinated figure would render as a chart and look authoritative.
     ok("the report RE-MEASURES rather than trusting passed-in numbers",
-       re.search(r"def insights_report[\s\S]*?analysis\.measure\(", api) is not None)
+       re.search(r"def insights_report[\s\S]*?_measured_findings\(", api) is not None
+       and re.search(r"def _measured_findings[\s\S]*?analysis\.measure\(", api) is not None)
+    ok("the server classifies bytes by declared format before artifact routing",
+       "def _profile_source" in api
+       and "_STRUCTURED_EXTS" in api
+       and "_DOCUMENT_EXTS" in api
+       and "/api/insights/attachment-profile" in api)
+    ok("Markdown cannot fall through to comma-sniffed CSV records",
+       "extension/MIME only" in api
+       and "text.count(\",\")" not in api)
+    ok("there is a bounded document endpoint backed by original stored bytes",
+       '"/api/insights/document"' in api
+       and "def _document_source" in api
+       and "document.build_with_meta" in api
+       and "MAX_DOCUMENT_SOURCE_CHARS = 1_000_000" in api)
 
     rnd = read(os.path.join(ins, "render.py"))
     ok("chart data is injected from findings", "DATA_JS" in rnd and "json.dumps(data" in rnd)
@@ -574,7 +599,7 @@ def g13_generating_indicator() -> None:
     src = strip_comments(read(p))
 
     ok("the document-tool registry exists", re.search(r"GENERATING[^=]*=\s*\{", src) is not None)
-    for tool in ("render_html", "draft_page", "build_report"):
+    for tool in ("render_html", "draft_page", "build_report", "build_document"):
         ok(f"{tool} is registered as a document tool", re.search(rf"\b{tool}:\s*\{{\s*verb", src) is not None)
 
     # ORDERING. `last` needs a tool part carrying a toolCallId; the "is it working" answer must not
@@ -602,6 +627,12 @@ def g13_generating_indicator() -> None:
     )
     ok("the size is rendered", re.search(r"sizeLabel\(chars\)", src) is not None)
     ok("it degrades to words before the first byte", re.search(r"chars\s*>\s*0\s*\?", src) is not None)
+    ok("a stalled argument switches to an honest save/validation phase",
+       "useGenerationPhase" in src
+       and "saving and validating the artifact" in src
+       and "GEN_SAVE_AFTER_MS" in src)
+    ok("a missing preview fetch is visible and retryable",
+       "previewErr" in src and "Try preview" in src)
 
     # ⚠️ OPENING A THREAD MUST NOT YANK THE PANEL OPEN. One footer mounts per assistant message, so
     # every historical page in the thread used to fire its auto-open effect on load, re-download its

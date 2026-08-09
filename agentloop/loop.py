@@ -132,7 +132,48 @@ def _is_jsonish(text):
         json.loads(t)
         return True
     except Exception:                                            # noqa: BLE001
+        # Providers sometimes emit several bare function-call objects back-to-back instead of one
+        # JSON array. That whole sequence is machinery, never an answer.
+        if _json_objects(t) is not None:
+            return True
         return bool(re.match(r"^\{.*\}$", t, re.S)) and len(t) < 600
+
+
+def _json_objects(text):
+    """Decode adjacent top-level JSON objects only when they consume the whole string."""
+    source = (text or "").strip()
+    if not source:
+        return None
+    dec, pos, objects = json.JSONDecoder(), 0, []
+    while pos < len(source):
+        while pos < len(source) and source[pos].isspace():
+            pos += 1
+        if pos >= len(source):
+            break
+        if source[pos] != "{":
+            return None
+        try:
+            obj, end = dec.raw_decode(source, pos)
+        except Exception:
+            return None
+        if not isinstance(obj, dict):
+            return None
+        objects.append(obj)
+        pos = end
+    return objects or None
+
+
+def _canonical_tool_name(name):
+    """Resolve a provider-mangled name only if it maps to an actually registered tool."""
+    raw = str(name or "").strip()
+    candidates = [raw]
+    if "*" in raw:
+        # Some model providers serialise underscore-separated function names as `kg*count`.
+        candidates.append(raw.replace("*", "_"))
+    for candidate in candidates:
+        if registry.has(candidate):
+            return candidate
+    return ""
 
 
 def _salvage_leaked(text):
@@ -140,29 +181,24 @@ def _salvage_leaked(text):
     so we execute it instead of showing it. Registry-aware (any registered tool name). Returns [call]
     or None."""
     t = (text or "").strip()
-    if not (t.startswith("{") and t.endswith("}")):
+    objects = _json_objects(t)
+    if objects is None:
         return _parse_xml_calls(t)               # not JSON → try XML/<function=> tool-call formats
-    try:
-        obj = json.loads(t)
-    except Exception:                                            # noqa: BLE001
-        m = re.search(r"\{.*\}", t, re.S)
-        if not m:
-            return _parse_xml_calls(t)
-        try:
-            obj = json.loads(m.group(0))
-        except Exception:                                        # noqa: BLE001
-            return _parse_xml_calls(t)
-    if not isinstance(obj, dict):
-        return _parse_xml_calls(t)
-    name = obj.get("name") or obj.get("tool") or obj.get("function")
-    if name and registry.has(name):
+    calls = []
+    for n, obj in enumerate(objects):
+        name = _canonical_tool_name(obj.get("name") or obj.get("tool") or obj.get("function"))
+        if not name:
+            continue
         a = obj.get("arguments") or obj.get("args") or obj.get("input") or obj.get("parameters") or {}
         if isinstance(a, str):
             try:
                 a = json.loads(a)
             except Exception:                                    # noqa: BLE001
                 a = {}
-        return [{"id": "salv_n", "name": name, "arguments": json.dumps(a if isinstance(a, dict) else {})}]
+        calls.append({"id": f"salv_{n}", "name": name,
+                      "arguments": json.dumps(a if isinstance(a, dict) else {})})
+    if calls:
+        return calls
     # SECURITY (egress-sink hardening): the bare {"url": …} / {"query": …} shorthand salvage is REMOVED.
     # It promoted any stray JSON object with a `url`/`query` key that the model echoed into its content
     # channel into a real read_page/web_search egress — with NO explicit, schema-validated tool call. That

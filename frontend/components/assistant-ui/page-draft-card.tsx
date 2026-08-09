@@ -416,6 +416,7 @@ const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) =
   const openHtml = usePanel((s) => s.openHtml);
   const [sent, setSent] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [previewErr, setPreviewErr] = useState<string | null>(null);
   const [page, setPage] = useState<ExportedPage | null>(null);
   const alive = useRef(true);
   useEffect(() => {
@@ -435,9 +436,18 @@ const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) =
      every later turn — so the bytes are fetched here, once, when there is something to show. */
   const show = useCallback(async () => {
     if (!r.artifact_id) return;
-    const a = await getHtmlArtifact(r.artifact_id);
-    if (a?.html && alive.current) {
-      openHtml({ id: toolCallId, title: r.title || a.title || "Preview", html: a.html });
+    setPreviewErr(null);
+    try {
+      const a = await getHtmlArtifact(r.artifact_id);
+      if (!a?.html) throw new Error("empty artifact");
+      if (alive.current) {
+        openHtml({ id: toolCallId, title: r.title || a.title || "Preview", html: a.html });
+      }
+    } catch {
+      // This used to fail silently, leaving a successful card whose Preview button appeared dead.
+      // Keep export errors separate so a transient preview fetch does not imply the artifact itself
+      // cannot be exported or regenerated.
+      if (alive.current) setPreviewErr("Couldn’t open the preview. Try again.");
     }
   }, [r.artifact_id, r.title, toolCallId, openHtml]);
 
@@ -508,11 +518,14 @@ const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) =
         <div className="aui-pgcard-title">{r.title || "Untitled"}</div>
         <div className="aui-pgcard-sub">
           {err ? <span className="aui-pgcard-errtext">{err}</span>
+            : previewErr ? <span className="aui-pgcard-errtext">{previewErr}</span>
             : page ? "Created in Pages"
             : `Web page${kb ? ` · ${kb}` : ""} · runs isolated`}
         </div>
       </div>
-      <button type="button" className="aui-pgcard-btn" onClick={() => void show()}>Preview</button>
+      <button type="button" className="aui-pgcard-btn" onClick={() => void show()}>
+        {previewErr ? "Try preview" : "Preview"}
+      </button>
       {page ? (
         <OpenPageLink id={page.id} />
       ) : (
@@ -557,6 +570,9 @@ const GENERATING: Record<string, { verb: string; detail: string }> = {
   // Narrative argument only — charts are filled server-side — but the model still streams a
   // large JSON blob into the tool call, so the turn goes quiet the same way as render_html.
   build_report: { verb: "Building the report", detail: "writing the narrative" },
+  // Source stays server-side; this phase means the deterministic renderer is reading and
+  // typesetting it, not that the model is streaming another long document argument.
+  build_document: { verb: "Preparing the document", detail: "reading and typesetting the source" },
   draft_page: { verb: "Writing the page", detail: "drafting the content" },
 };
 
@@ -596,13 +612,19 @@ function sizeLabel(chars: number): string {
    is indistinguishable from a sentence belonging to a hung request — which is exactly the report:
    "its dot matrix is looking like it has been freeze". A dot animation is not enough either, because
    a CSS animation keeps running on a dead tab.
-   So the row shows a NUMBER that comes from the payload itself and ticks with every delta. If it is
-   moving, the model is writing; if it stops, something really is wrong — and for the first time the
-   two look different. */
-const GeneratingIndicator: FC<{ verb: string; detail: string; chars: number }> = ({
+   So the row shows a NUMBER that comes from the payload itself and ticks with every delta. If input
+   closes and that number stops, the label changes to the separate save/validation phase instead of
+   pretending the model is still writing — and for the first time the two look different. */
+const GeneratingIndicator: FC<{
+  verb: string;
+  detail: string;
+  chars: number;
+  phase: "writing" | "saving";
+}> = ({
   verb,
   detail,
   chars,
+  phase,
 }) => (
   <div className="aui-gen" role="status" aria-live="polite">
     <DotMatrix state="streaming" aria-hidden className="aui-gen-dm size-4 shrink-0" />
@@ -610,10 +632,33 @@ const GeneratingIndicator: FC<{ verb: string; detail: string; chars: number }> =
         ever suppressed; `prefers-reduced-motion` stops both and leaves the words, which are a
         complete answer on their own. */}
     <span className="aui-gen-label">
-      {verb} — {chars > 0 ? `${sizeLabel(chars)} written` : detail}…
+      {phase === "saving"
+        ? `${verb} — saving and validating the artifact…`
+        : `${verb} — ${chars > 0 ? `${sizeLabel(chars)} written` : detail}…`}
     </span>
   </div>
 );
+
+/* A native tool call has two visibly different phases but only one assistant-ui `running` status:
+ * the model streams its JSON argument, then the server reads/renders/stores the artifact.  During
+ * the second phase `argsText` correctly stops changing, but the old UI kept saying "N characters
+ * written", which looked exactly like a frozen dot matrix.  A short quiet period means it has
+ * switched to durable work, so name that work truthfully instead of pretending bytes are moving.
+ */
+const GEN_SAVE_AFTER_MS = 1_200;
+function useGenerationPhase(active: boolean, chars: number): "writing" | "saving" {
+  const [phase, setPhase] = useState<"writing" | "saving">("writing");
+  useEffect(() => {
+    if (!active) {
+      setPhase("writing");
+      return undefined;
+    }
+    setPhase("writing");
+    const timer = window.setTimeout(() => setPhase("saving"), GEN_SAVE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [active, chars]);
+  return phase;
+}
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** The drafted-page card, rendered ONCE per message after all of its text.
@@ -638,8 +683,8 @@ export const PageDraftFooter: FC = () => {
     for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i];
       if (p?.type !== "tool-call" || !p.toolCallId) continue;
-      // build_report stores the same sandboxed HTML artifact as render_html — same preview card.
-      if (p.toolName === "render_html" || p.toolName === "build_report") {
+      // Server-rendered reports/documents store the same sandboxed HTML artifact as render_html.
+      if (p.toolName === "render_html" || p.toolName === "build_report" || p.toolName === "build_document") {
         return { part: p, html: true };
       }
       if (p.toolName === "draft_page" && !page) page = p;
@@ -667,6 +712,7 @@ export const PageDraftFooter: FC = () => {
   // Hooks must run on every render, so this sits above the early return rather than inside the
   // `running` branch below.
   const showGen = useSettledDelay(!!running && !!generating, GEN_DELAY_MS);
+  const generationPhase = useGenerationPhase(!!running && !!generating, generating?.chars ?? 0);
   // Latched, never reset: "this instance was mounted while the turn was still going".
   const sawRunning = useRef(false);
   if (running) sawRunning.current = true;
@@ -678,7 +724,9 @@ export const PageDraftFooter: FC = () => {
      which is the reported symptom. The two questions are independent — "what card do I eventually
      show" and "is something happening right now" — and only the second one is urgent, so it is
      answered first and does not depend on the first having an answer. */
-  if (running && showGen && generating) return <GeneratingIndicator {...generating} />;
+  if (running && showGen && generating) {
+    return <GeneratingIndicator {...generating} phase={generationPhase} />;
+  }
 
   if (!last) return null;
   /* WHILE RUNNING, SHOW THAT IT IS RUNNING. The finished card still waits for the turn to end (see

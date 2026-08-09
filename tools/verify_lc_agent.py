@@ -665,6 +665,8 @@ def gate_initiative_capture():
           "natural attach request enters initiative capture")
     check("G16", agent._initiative_capture_requested("attacch thsi to one of the initiative"),
           "the reported attach typo still enters initiative capture")
+    check("G16", agent._initiative_capture_requested("summary our chats and send them to the respective initiatives"),
+          "summarise-and-send request enters the confirmed initiative capture flow")
     check("G16", agent._initiative_capture_requested("please create an initiative for this"),
           "natural create request enters initiative capture")
     check("G16", not agent._initiative_capture_requested("what initiatives are active?"),
@@ -734,6 +736,31 @@ def gate_initiative_capture():
           "chat-to-initiative routing returns a durable per-signal receipt")
 
 
+def gate_tool_payload_safety():
+    """G17 — provider tool JSON is executed or hidden, never rendered in Wire."""
+    print("\nG17 tool-call payload safety")
+    from unittest.mock import patch
+    from agentloop import loop
+    from livechat import agent
+    leaked = (
+        '{"tool":"kg*search*records","args":{"keywords":["initiative"]}}\n'
+        '{"tool":"kg*count","args":{"integration":"linear"}}\n'
+        '{"tool":"kg*count","args":{"integration":"jira"}}'
+    )
+    with patch.object(loop.registry, "has", side_effect=lambda n: n in {"kg_search_records", "kg_count"}):
+        calls = loop._salvage_leaked(leaked)
+    check("G17", [c.get("name") for c in (calls or [])] == ["kg_search_records", "kg_count", "kg_count"],
+          "three adjacent provider-mangled calls are salvaged into registered tool names")
+    check("G17", loop._is_jsonish(leaked),
+          "a back-to-back tool-call sequence is classified as machinery, never prose")
+    clean, removed = agent._strip_tool_call_payloads("I will check.\n" + leaked)
+    check("G17", removed and clean == "I will check.",
+          "Wire removes raw tool-call objects if an upstream provider bypasses the loop guard")
+    pure, pure_removed = agent._strip_tool_call_payloads(leaked)
+    check("G17", pure_removed and not pure,
+          "a raw-only tool response cannot become a visible channel reply")
+
+
 def main():
     print("=" * 74)
     print("@Vernais Wire agent — verification gates")
@@ -741,7 +768,7 @@ def main():
     for g in (gate_mentions, gate_author, gate_whitelist, gate_budgets, gate_context,
               gate_tool_scope, gate_links, gate_prompt, gate_index_privacy, gate_loop_guards,
               gate_event_keys, gate_turn_identity, gate_always_resolves, gate_prewarm,
-              gate_normal_chat_fallback, gate_initiative_capture):
+              gate_normal_chat_fallback, gate_initiative_capture, gate_tool_payload_safety):
         try:
             g()
         except Exception as e:                                # noqa: BLE001

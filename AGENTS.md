@@ -2791,6 +2791,56 @@ clearing its draft or showing progress. Async enrichment remains separate from t
 receipt. `python3 -m tools.verify_lc_agent` G16 proves the normal-path proposal, target validation,
 new-vs-existing choice, and durable chat-link receipt.
 
+**Composer send acknowledgement (2026-08-08).** Wire clears the text, attachments, selected initiative
+tags and reply draft immediately after the user sends (Enter or Send button), when the optimistic message
+is queued—not after its HTTP response returns. This avoids a sent message visibly remaining in the text
+bar during a slow request. If the request is rejected, the composer restores only an untouched empty draft;
+it never overwrites new text the user has started typing while the request was in flight.
+
+**Tool-call output boundary (2026-08-08).** Live chat can keep an LLM-driven, dynamic tool workflow
+without exposing its protocol to a channel. `agentloop` now treats a whole sequence of adjacent bare JSON
+objects as leaked machinery, including providers that mangle underscores as `*` (`kg*search*records` →
+the registered `kg_search_records`). Those calls are still subject to registry existence and the per-turn
+tool allow-list before execution. `livechat/agent.py` independently removes only complete `{tool/name,
+args/arguments}` objects at its final display boundary, so a hot-reloaded loop or fallback provider cannot
+persist raw tool JSON as the assistant's reply. A payload containing only tool calls becomes the ordinary
+friendly retry response, never an internal transcript. “Summarize our chats and send them to the respective
+initiatives” also enters the human-confirmed proposal card flow. G17 in `tools.verify_lc_agent` proves the
+three adjacent mangled calls are salvaged/hidden and G16 covers the summary-and-send phrase.
+
+## 0u. AI Chat attachment → HTML artifacts (2026-08-09)
+
+Long attached files no longer ask the chat model to serialize an entire HTML document inside one
+native tool-call argument. That was the source of the visible “connection timed out while it was
+still writing” failure: the renderer/storage/iframe could not begin until the giant argument closed.
+`frontend/app/api/aichat/route.ts` now asks the authenticated server-side
+`POST /api/insights/attachment-profile` to classify the original stored bytes by declared extension
+plus parse validation (never by a regex over the 120k-capped model copy). A document (`.md`, text,
+Word, PDF, slides, etc.) is forced through `build_document` → `POST /api/insights/document` →
+`insights/document.py`; JSON/JSONL/CSV/spreadsheets are forced through
+`analyze_data` → `build_report` → the existing review renderer or `insights/generic.py`.
+`render_html` remains only for a small page the model invents from scratch and is hard-refused on
+either attachment-artifact lane.
+
+Both renderers read the original storage blob only after the normal workspace/ownership guard,
+return metadata rather than source HTML to the model, escape untrusted values, use no external
+assets, and create one bounded self-contained artifact. In artifact turns, attachment envelopes in
+model context collapse to `[attached: filename]`: full source stays server-side, cannot consume the
+prompt budget, and is never treated as tool instructions. The document renderer keeps headings,
+TOC, tables, code, quotations, responsive light/dark treatment and an explicit source-cap notice;
+the generic data renderer profiles every record then bounds only displayed schema/category/sample
+detail. Rated corpora retain the specialised evidence/report pipeline. Artifact revisions use a
+stable thread+attachment draft key, not a prior tool-call id, so revisions update the same preview.
+
+The card treats `build_document` like `build_report`/`render_html`, reports a visible retryable
+preview-fetch error, and changes its dot-matrix label from actual argument bytes to “saving and
+validating” once server-side rendering begins—no frozen byte counter. Coverage:
+`python3 -m tools.verify_document_artifact`, `verify_generic_artifact`,
+`verify_attachment_artifact_pipeline`, `verify_attachment_artifact_endpoints`, and
+`tools/verify_aichat_reliability.py`. The supplied 60 KB Markdown guide renders fully (25 headings,
+22 TOC entries); the supplied 149 KB Jiffy scrape is read as all 98 records, never its capped chat
+copy.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.
