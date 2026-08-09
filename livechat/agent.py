@@ -79,8 +79,8 @@ MAX_STEPS_SHOWN = int(os.environ.get("LC_AGENT_MAX_STEPS", "24"))
 # explicit request into the proposal workflow; it never chooses a target or writes an initiative.  Both
 # of those remain visible, human-confirmed choices on the card.
 _INITIATIVE_CAPTURE_RX = re.compile(
-    r"\b(?:initiative|initiatives)\b.*\b(?:attach|add|link|file|capture|create|make|start|track|put)\b"
-    r"|\b(?:attach|add|link|file|capture|create|make|start|track|put)\b.*\b(?:initiative|initiatives)\b",
+    r"\b(?:initiative|initiatives)\b.*\b(?:attac+h\w*|add|link|file|capture|create|make|start|track|put)\b"
+    r"|\b(?:attac+h\w*|add|link|file|capture|create|make|start|track|put)\b.*\b(?:initiative|initiatives)\b",
     re.IGNORECASE,
 )
 

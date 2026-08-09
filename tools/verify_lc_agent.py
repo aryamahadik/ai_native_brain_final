@@ -663,6 +663,8 @@ def gate_initiative_capture():
 
     check("G16", agent._initiative_capture_requested("attach this to one of the initiatives"),
           "natural attach request enters initiative capture")
+    check("G16", agent._initiative_capture_requested("attacch thsi to one of the initiative"),
+          "the reported attach typo still enters initiative capture")
     check("G16", agent._initiative_capture_requested("please create an initiative for this"),
           "natural create request enters initiative capture")
     check("G16", not agent._initiative_capture_requested("what initiatives are active?"),
