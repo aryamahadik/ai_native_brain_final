@@ -75,6 +75,20 @@ HARD_MAX_SEC = float(os.environ.get("LC_AGENT_HARD_MAX_SEC", "0") or 0) or 600.0
 STEP_COALESCE_SEC = float(os.environ.get("LC_AGENT_STEP_COALESCE_SEC", "0.6"))
 MAX_STEPS_SHOWN = int(os.environ.get("LC_AGENT_MAX_STEPS", "24"))
 
+# Capture is a user-facing action, not a general topic classifier.  The compact trigger only moves an
+# explicit request into the proposal workflow; it never chooses a target or writes an initiative.  Both
+# of those remain visible, human-confirmed choices on the card.
+_INITIATIVE_CAPTURE_RX = re.compile(
+    r"\b(?:initiative|initiatives)\b.*\b(?:attach|add|link|file|capture|create|make|start|track|put)\b"
+    r"|\b(?:attach|add|link|file|capture|create|make|start|track|put)\b.*\b(?:initiative|initiatives)\b",
+    re.IGNORECASE,
+)
+
+
+def _initiative_capture_requested(text):
+    """Whether a @Vernais mention explicitly asks to create/attach an initiative proposal."""
+    return bool(_INITIATIVE_CAPTURE_RX.search((text or "").strip()))
+
 
 def _tool_mode_enabled() -> bool:
     """Whether a Wire mention may enter the multi-tool agent loop.
@@ -492,10 +506,25 @@ def _run(*, run, request, scope, parent_id, thread_id, source_message_id, recips
               f"tools={len(tools)} "
               f"window={built['stats'].get('window', {}).get('mode')}", flush=True)
 
-        # ── ordinary chat (default) or the opt-in tool loop ───────────────────
+        # ── explicit initiative capture, ordinary chat, or the opt-in tool loop ───────────────
         cancel = _cancel_for(mid, workspace_id)
         answer_parts, errored, exhausted = [], False, False
-        if tool_mode:
+        if _initiative_capture_requested(request):
+            # Initiative capture originally existed only as a tool-loop action. Normal Wire chat is
+            # intentionally tool-free for reliability, which stranded the exact natural-language
+            # request people use in a shared channel: "@Vernais attach this to an initiative." Build
+            # the same human-confirmed card directly here, before any model chat reply can hand-wave
+            # that it will look something up. A one-message prior span is allowed only on this explicit
+            # path; the card still requires a click before it can create or attach anything.
+            from . import agent_capture
+            _alive[0] = time.time()
+            card, capture_answer = agent_capture.build_proposal(
+                ctx, request_text=request, allow_single=True)
+            if card:
+                turn["_card"] = card
+            loop_iter = iter([{"type": "content", "delta": capture_answer}])
+            model_key = "initiative-capture"
+        elif tool_mode:
             import agentloop
             loop_iter = agentloop.run(spec, msgs, tool_names=tools, trace=[],
                                       cancel_fn=cancel, max_turns=MAX_TURNS, max_sec=LOOP_MAX_SEC)

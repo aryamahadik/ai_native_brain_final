@@ -190,7 +190,7 @@ export default function Composer({
     coolTimer.current = setInterval(() => setCooldown((c) => { if (c <= 1) { clearInterval(coolTimer.current); return 0; } return c - 1; }), 1000);
   };
 
-  const doSend = () => {
+  const doSend = async () => {
     if (disabled || cooldown > 0) return;
     const content = text.trim();
     if (!content && !atts.length) return;
@@ -203,16 +203,18 @@ export default function Composer({
       const prog = toastLoading(
         `Attaching to ${tags.length} initiative${tags.length === 1 ? '' : 's'}…`);
       try {
-        onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
-                 tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name, human_id: t.human_id || '' })), reply_to: replyTo ? replyTo.id : '' });
-        prog.success(`Attached to ${tags.length} initiative${tags.length === 1 ? '' : 's'} — classifying the signal now`);
+        const sent = await onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
+          tagged_initiatives: tags.map((t) => ({ id: t.id, name: t.name, human_id: t.human_id || '' })), reply_to: replyTo ? replyTo.id : '' });
+        if (!sent) { prog.error('Could not attach to the initiative'); return; }
+        prog.success(`Message tagged — filing the signal with ${tags.length} initiative${tags.length === 1 ? '' : 's'} now`);
       } catch (e) {
         prog.error(e?.message || 'Could not attach to the initiative');
-        throw e;
+        return;
       }
     } else {
-      onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
-               tagged_initiatives: [], reply_to: replyTo ? replyTo.id : '' });
+      const sent = await onSend({ content, kind: 'text', mentions, mention_everyone, attachments: atts,
+        tagged_initiatives: [], reply_to: replyTo ? replyTo.id : '' });
+      if (!sent) return;
     }
     setText(''); setAtts([]); setTags([]); mentionIds.current = new Set();
     if (taRef.current) taRef.current.style.height = 'auto';

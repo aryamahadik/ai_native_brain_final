@@ -2768,6 +2768,29 @@ newest messages, never the oldest part of the 50-message window. `python3 -m too
 direct date query, last-50 boundary, fallback adapter, and an acknowledgement-to-persisted-reply normal-path
 run with no database/network dependency.
 
+## 0t. WIRE initiative capture + exact link receipts (2026-08-08)
+
+An explicit natural-language `@Vernais` request to **attach/link/file/capture/create** an initiative now
+uses the normal, tool-free Wire path too. It builds the existing proposal card directly from the prior
+conversation (one substantive prior message is permitted only for this explicit request), so the agent
+cannot merely promise to check initiatives because the optional `LC_AGENT_TOOLS=1` loop is disabled.
+The card is still proposal-only: no initiative is created or modified until a human presses Save.
+
+Each proposed work topic has a destination selector: **New initiative** or any existing initiative offered
+for that topic. The browser sends only the selected item keys plus `new`/an offered id; the card endpoint
+re-reads the encrypted stored proposal and rejects any id it did not offer. A clearly named initiative
+in an attach/link request is made the default match, while ambiguous names stay choices. This supports
+both "put this into INI-123" and "make this a new initiative" without allowing a model or crafted client
+request to choose an arbitrary write target.
+
+The write receipt is now real. `_route_chat_tag_to_initiatives` returns a per-initiative result only after
+`initiative_files.create_file` produced a durable chat signal; proposal commit treats a missing file as an
+error rather than freezing the card as captured. Manual picker tags are validated before their message row
+is created (active target, readable plaintext, registered router) and the composer awaits the send before
+clearing its draft or showing progress. Async enrichment remains separate from the successful storage
+receipt. `python3 -m tools.verify_lc_agent` G16 proves the normal-path proposal, target validation,
+new-vs-existing choice, and durable chat-link receipt.
+
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.
 - Run a stage: `python3 -m brain.<stage>` (`--dry-run` / `--reset` supported). Full: `python3 -m brain.run_all`.

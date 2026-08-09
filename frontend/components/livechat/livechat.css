@@ -1289,6 +1289,13 @@
 }
 .lc-prop__tag--new { color: var(--accent); background: color-mix(in oklab, var(--canvas), var(--accent) 12%); }
 .lc-prop__tag--err { color: var(--danger, #ed4245); background: color-mix(in oklab, var(--canvas), #ed4245 12%); }
+.lc-prop__target { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--text-2); }
+.lc-prop__target select {
+  max-width: 220px; min-width: 0; height: 23px; padding: 1px 20px 1px 6px;
+  border: 1px solid color-mix(in oklab, var(--canvas), var(--ink) 14%);
+  border-radius: 5px; background: var(--canvas); color: var(--text-2); font: inherit; font-size: var(--t-xs);
+}
+.lc-prop__target select:focus { outline: 2px solid color-mix(in oklab, var(--accent), transparent 65%); outline-offset: 1px; }
 
 .lc-prop__foot {
   display: flex;

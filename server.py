@@ -3220,14 +3220,19 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
     text = (text or "").strip()
     iids = [i for i in dict.fromkeys(iids or []) if i][:8]
     if not text or not iids:
-        return
+        return {"created": 0, "requested": len(iids), "results": []}
     author = author if isinstance(author, dict) else {}
     who = (author.get("name") or "Teammate").strip()[:80]
     label = (re.sub(r"\s+", " ", text).strip())[:60] or "Chat message"
+    created, results = 0, []
     for iid in iids:
+        result = {"initiative_id": str(iid), "ok": False, "stored": False,
+                  "signal_id": "", "error": ""}
         try:
             it = initiatives.get_initiative(iid, target=db, detail=True)
             if not it:
+                result["error"] = "initiative_not_found"
+                results.append(result)
                 continue
             # ── START THE CLASSIFICATION NOW, in parallel with the note formatting ──────────
             # Three independent LLM stages used to run strictly back to back: organize the note
@@ -3310,15 +3315,20 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                 }, target=db)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag initiative file failed:", e)
+                result["error"] = "signal_storage_failed"
+            fid = (file_rec or {}).get("id")
+            if not fid:
+                results.append(result)
+                continue
+            created += 1
+            result.update({"ok": True, "stored": True, "signal_id": str(fid)})
             # enrich (hypothesis routing + validate-graph node + Decide attach) — reuse the precomputed verdict
             try:
-                fid = (file_rec or {}).get("id")
-                if fid:
-                    # OFF the request thread: the signal row is already stored and visible; the
-                    # hypothesis + Decide routing lands a moment later rather than holding the
-                    # user through two more model round-trips.
-                    _spawn_signal_enrichment(iid, fid, text, "chat", freshness, db, label=label,
-                                             verdict=verdict)
+                # OFF the request thread: the signal row is already stored and visible; the
+                # hypothesis + Decide routing lands a moment later rather than holding the user
+                # through two more model round-trips.
+                _spawn_signal_enrichment(iid, fid, text, "chat", freshness, db, label=label,
+                                         verdict=verdict)
             except Exception as e:                            # noqa: BLE001
                 print("chat tag correlate failed:", e)
             try:
@@ -3334,8 +3344,12 @@ def _route_chat_tag_to_initiatives(text, iids, author, db, workspace_id=None):
                                           "relevant": bool(freshness["relevant"])})
             except Exception as e:                            # noqa: BLE001
                 print("chat tag activity failed:", e)
+            results.append(result)
         except Exception as e:                                # noqa: BLE001
             print("route chat tag failed:", e)
+            result["error"] = "signal_processing_failed"
+            results.append(result)
+    return {"created": created, "requested": len(iids), "results": results}
 
 
 def _initiative_file_visibility_from_page(page, author=None):

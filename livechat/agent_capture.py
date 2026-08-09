@@ -122,7 +122,7 @@ _SPLIT_SYS = (
 )
 
 
-def _split(msgs, existing_names, cache_key):
+def _split(msgs, existing_names, cache_key, *, min_messages=MIN_MESSAGES):
     """ONE LLM call. Returns [{title, why, messages:[idx]}] — possibly empty."""
     if cache_key in _CACHE:
         return _CACHE[cache_key]
@@ -162,7 +162,7 @@ def _split(msgs, existing_names, cache_key):
             if 0 <= i < len(msgs) and i not in used:
                 used.add(i)
                 idxs.append(i)
-        if len(idxs) >= MIN_MESSAGES:
+        if len(idxs) >= min_messages:
             clusters.append({"title": title,
                              "why": re.sub(r"\s+", " ", str(c.get("why") or "")).strip()[:400],
                              "messages": sorted(idxs)})
@@ -251,11 +251,60 @@ def _match(clusters, initiatives_list):
         c["action"] = "attach" if (top and top[0]["score"] >= MATCH_STRONG) else "create"
 
 
-def build_proposal(ctx, *, request_text=""):
+def _single_message_cluster(msg):
+    """A conservative no-model fallback for an explicitly requested one-message capture.
+
+    The ordinary proposal flow keeps its two-message floor: a lone aside should not become a project.
+    When a person has explicitly asked to capture the one substantive message before their request,
+    though, refusing solely because there is one message is frustrating.  This fallback never tries to
+    infer a hidden topic; it makes a card whose title and reason are visibly derived from that message
+    and still requires the human commit below.
+    """
+    text = re.sub(r"\s+", " ", (msg.get("content") or "")).strip()
+    words = text.split()
+    title = " ".join(words[:9]).rstrip(".,;:!?")[:120] or "Conversation follow-up"
+    who = (msg.get("author_name") or "A teammate").strip()[:40]
+    why = f"{who} wrote: {text[:300]}"
+    return {"title": title, "why": why, "messages": [0]}
+
+
+def _exact_requested_match(clusters, initiatives_list, request_text):
+    """Honor an unambiguous *named* attach request before semantic ranking.
+
+    Cosine matching is useful for suggestions but it must not make a person who typed an initiative
+    code/name hunt through an unrelated similarity result.  This only changes the default for an
+    explicit attach/link request; the card always still exposes Create new and the other candidates.
+    """
+    text = (request_text or "").casefold()
+    if not re.search(r"\b(?:attach|add|link|file|put)\b", text):
+        return
+    found = []
+    for initiative in initiatives_list:
+        code = str(initiative.get("human_id") or "").strip().casefold()
+        name = re.sub(r"\s+", " ", str(initiative.get("name") or "")).strip().casefold()
+        if (code and re.search(rf"(?<![a-z0-9]){re.escape(code)}(?![a-z0-9])", text)
+                or (len(name) >= 4 and name in text)):
+            found.append(initiative)
+    # A duplicate/ambiguous title must remain a choice on the card rather than silently attaching to
+    # whichever row happened to sort first.
+    if len(found) != 1:
+        return
+    initiative = found[0]
+    hit = {"initiative_id": initiative.get("id"), "human_id": initiative.get("human_id") or "",
+           "name": initiative.get("name") or "", "score": 1.0}
+    for cluster in clusters:
+        others = [m for m in (cluster.get("matches") or []) if m.get("initiative_id") != hit["initiative_id"]]
+        cluster["matches"] = [hit, *others][:MATCH_TOPN]
+        cluster["match"] = hit
+        cluster["action"] = "attach"
+
+
+def build_proposal(ctx, *, request_text="", allow_single=False):
     """The whole pipeline. Returns (card, human_summary) — or (None, reason) when there is nothing."""
     db = ctx.get("db")
     msgs, where = resolve_span(ctx)
-    if len(msgs) < MIN_MESSAGES:
+    min_messages = 1 if allow_single else MIN_MESSAGES
+    if len(msgs) < min_messages:
         return None, ("There isn't enough conversation here yet to make anything out of — "
                       "say a bit more and tag me again.")
 
@@ -269,16 +318,20 @@ def build_proposal(ctx, *, request_text=""):
 
     # Cache on the CONTENT of the span plus the workspace, so asking twice proposes the same thing.
     sig = hashlib.sha1(
-        ("v1||" + str(db) + "||" + "\n".join((m.get("content") or "").strip() for m in msgs)
+        ("v2||" + str(db) + "||" + str(min_messages) + "||" + (request_text or "") + "||"
+         + "\n".join((m.get("content") or "").strip() for m in msgs)
          ).encode("utf-8", "ignore")).hexdigest()
 
-    clusters = _split(msgs, [it.get("name") or "" for it in existing], sig)
+    clusters = _split(msgs, [it.get("name") or "" for it in existing], sig, min_messages=min_messages)
+    if not clusters and allow_single and len(msgs) == 1:
+        clusters = [_single_message_cluster(msgs[0])]
     if not clusters:
         return None, ("I read " + where + " and couldn't find anything in it that's worth tracking as "
                       "its own initiative yet. If you have one in mind, tell me which part and I'll "
                       "set it up.")
     clusters = _merge_near_duplicates(clusters)
     _match(clusters, existing)
+    _exact_requested_match(clusters, existing, request_text)
 
     items = []
     for n, c in enumerate(clusters):
@@ -322,6 +375,40 @@ def build_proposal(ctx, *, request_text=""):
                f"{'s' if len(items) != 1 else ''} worth tracking — " + " and ".join(bits) +
                ". Tick the ones you want and hit Create.")
     return card, summary
+
+
+def apply_targets(items, targets):
+    """Apply card target choices while preserving the proposal's server-side authority.
+
+    A browser may choose only ``new`` or an initiative ID already listed in that item's `matches`.
+    It cannot post an arbitrary ID, title or message set.  The returned shallow copies leave the saved
+    open card intact, which makes the original proposal auditable after its committed receipt freezes.
+    """
+    targets = targets if isinstance(targets, dict) else {}
+    chosen = []
+    for item in items:
+        item = dict(item)
+        key = str(item.get("key") or "")
+        target = str(targets.get(key) or "").strip()
+        if not target:
+            chosen.append(item)
+            continue
+        if target == "new":
+            item["action"] = "create"
+            item["match"] = None
+            chosen.append(item)
+            continue
+        offered = [m for m in (item.get("matches") or []) if isinstance(m, dict)
+                   and str(m.get("initiative_id") or "") == target]
+        # Older cards may have only `match`, so support them without widening authority.
+        if not offered and isinstance(item.get("match"), dict) and str(item["match"].get("initiative_id") or "") == target:
+            offered = [item["match"]]
+        if not offered:
+            raise ValueError("That initiative was not offered for this proposal")
+        item["action"] = "attach"
+        item["match"] = dict(offered[0])
+        chosen.append(item)
+    return chosen
 
 
 def commit(items, card, source_message, actor=None):
@@ -409,11 +496,17 @@ def _attach(iid, title, text, item, actor):
     try:
         import server
         from auth import context as actx
-        server._route_chat_tag_to_initiatives(
+        receipt = server._route_chat_tag_to_initiatives(
             body, [iid],
             {"id": (actor or {}).get("id") or "", "name": (actor or {}).get("name") or "Teammate",
              "avatar": (actor or {}).get("avatar") or "", "email": (actor or {}).get("email") or ""},
             actx.active_db(), actx.active_workspace_id())
+        # The router used to swallow every exception and return None, so a card could freeze as
+        # “Captured” even when the signal file never existed.  Its durable receipt is now the
+        # contract: the card reports success only after this exact initiative has a stored chat file.
+        if not isinstance(receipt, dict) or int(receipt.get("created") or 0) < 1:
+            detail = ((receipt or {}).get("results") or [{}])[0].get("error") or "signal_storage_failed"
+            raise RuntimeError(detail)
     except Exception as e:                                    # noqa: BLE001
         print(f"[lc-capture] attach failed for {iid}: {type(e).__name__}: {e}")
         raise

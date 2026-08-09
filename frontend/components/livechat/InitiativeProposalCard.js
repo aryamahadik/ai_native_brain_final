@@ -25,7 +25,26 @@ export default function InitiativeProposalCard({ card, messageId }) {
     (card?.items || []).forEach((i) => { s[i.key] = i.checked !== false; });
     return s;
   });
+  const [targets, setTargets] = React.useState(() => {
+    const s = {};
+    (card?.items || []).forEach((i) => {
+      s[i.key] = i.action === 'attach' && i.match?.initiative_id ? i.match.initiative_id : 'new';
+    });
+    return s;
+  });
   const [busy, setBusy] = React.useState('');
+
+  // A websocket update can replace this card after another browser commits it. Reset only for an
+  // entirely new proposal, never while the user is making a choice on the current one.
+  React.useEffect(() => {
+    const nextPicked = {}, nextTargets = {};
+    (card?.items || []).forEach((i) => {
+      nextPicked[i.key] = i.checked !== false;
+      nextTargets[i.key] = i.action === 'attach' && i.match?.initiative_id ? i.match.initiative_id : 'new';
+    });
+    setPicked(nextPicked);
+    setTargets(nextTargets);
+  }, [card?.id]);
 
   if (!card || card.type !== 'initiative_proposal') return null;
   const items = card.items || [];
@@ -36,7 +55,8 @@ export default function InitiativeProposalCard({ card, messageId }) {
     setBusy(action);
     try {
       const res = await api.cardAction(messageId, action,
-        action === 'commit' ? chosen.map((i) => i.key) : []);
+        action === 'commit' ? chosen.map((i) => i.key) : [],
+        action === 'commit' ? Object.fromEntries(chosen.map((i) => [i.key, targets[i.key] || 'new'])) : {});
       if (res?.errors?.length) {
         toast(`${res.created?.length || 0} created · ${res.errors.length} failed`, 'error');
       } else if (action === 'commit') {
@@ -65,6 +85,10 @@ export default function InitiativeProposalCard({ card, messageId }) {
         {items.map((i) => {
           const done = (card.created || []).find((c) => c.key === i.key);
           const failed = (card.errors || []).find((c) => c.key === i.key);
+          const target = targets[i.key] || (i.action === 'attach' && i.match?.initiative_id ? i.match.initiative_id : 'new');
+          const selectedMatch = (i.matches || []).find((m) => m.initiative_id === target)
+            || (i.match?.initiative_id === target ? i.match : null);
+          const choices = i.matches || [];
           return (
             <li key={i.key} className={done ? 'is-done' : failed ? 'is-failed' : ''}>
               {open ? (
@@ -85,9 +109,22 @@ export default function InitiativeProposalCard({ card, messageId }) {
                 <span className="lc-prop__meta">
                   <span>{i.message_count} message{i.message_count === 1 ? '' : 's'}</span>
                   {i.files?.length ? <span>· {i.files.length} file{i.files.length === 1 ? '' : 's'}</span> : null}
-                  {i.action === 'attach' && i.match ? (
-                    <span className="lc-prop__tag" title={`match ${Math.round((i.match.score || 0) * 100)}%`}>
-                      → add to {i.match.human_id || i.match.name}
+                  {open && choices.length ? (
+                    <label className="lc-prop__target">
+                      <span>Save to</span>
+                      <select value={target} onChange={(e) => setTargets((t) => ({ ...t, [i.key]: e.target.value }))}
+                        aria-label={`Destination for ${i.title}`}>
+                        <option value="new">New initiative</option>
+                        {choices.map((m) => (
+                          <option key={m.initiative_id} value={m.initiative_id}>
+                            {m.human_id ? `${m.human_id} · ` : ''}{m.name}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  ) : selectedMatch ? (
+                    <span className="lc-prop__tag" title={`match ${Math.round((selectedMatch.score || 0) * 100)}%`}>
+                      → add to {selectedMatch.human_id || selectedMatch.name}
                     </span>
                   ) : (
                     <span className="lc-prop__tag lc-prop__tag--new">→ new initiative</span>
@@ -106,8 +143,8 @@ export default function InitiativeProposalCard({ card, messageId }) {
           <Button size="sm" variant="accent" disabled={!chosen.length || !!busy}
             onClick={() => act('commit')}>
             {busy === 'commit' ? 'Creating…'
-              : chosen.length === items.length ? 'Create all'
-                : `Create ${chosen.length} of ${items.length}`}
+              : chosen.length === items.length ? 'Save all'
+                : `Save ${chosen.length} of ${items.length}`}
           </Button>
           <Button size="sm" variant="ghost" disabled={!!busy} onClick={() => act('dismiss')}>
             Dismiss

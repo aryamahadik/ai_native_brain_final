@@ -554,9 +554,13 @@ export default function LiveChatPage({ user, workspaceName, openTarget, onConsum
       setMessages((ms) => mergeMessage(ms, saved, nonce));
       bumpPreview(saved);
       if ((saved.attachments || []).length) setRailTick((t) => t + 1);
+      return saved;
     } catch (e) {
       toast(e.message || 'Message failed to send', { type: 'error' });
       setMessages((ms) => ms.filter((m) => m.id !== nonce));
+      // The composer owns its local draft/tags. Return an explicit failure so it does not clear them
+      // and announce an initiative attachment after this request was rejected by the server.
+      return null;
     }
   }, [boot, me]);
 

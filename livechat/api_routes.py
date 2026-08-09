@@ -290,10 +290,12 @@ class ReactionIn(BaseModel):
 
 class CardActionIn(BaseModel):
     """Acting on an agent proposal card. `keys` are the item keys the human ticked — the SERVER then
-    re-reads those items from the stored card, so a client cannot smuggle in a title, a target
-    initiative, or a message set that the agent never proposed."""
+    re-reads those items from the stored card. `targets` may select only ``new`` or an initiative that
+    the server already offered in that item's match list, so a client cannot smuggle in a title, an
+    arbitrary target initiative, or a message set that the agent never proposed."""
     action: str = "commit"          # commit | dismiss
     keys: list = []
+    targets: dict = {}               # {proposal item key: "new" | offered initiative id}
 
 
 class ReadIn(BaseModel):
@@ -623,6 +625,31 @@ def register(app):
         # SEC-030-lc: per-user send rate limit (anti-spam/DoS).
         _rl_check(f"lc_send:{_wid()}:{_me().get('id') or 'anon'}", 60, 60)
         _guard_scope(req.scope, req.parent_id)
+        # Validate a manual initiative tag BEFORE the chat row is created.  Previously the UI could
+        # show a successful tag for an E2EE message, a stale initiative id, or a server that had not
+        # registered its router — all paths that can never create a readable initiative signal.
+        tagged_iids = [str(x.get("id") if isinstance(x, dict) else x)
+                       for x in (req.tagged_initiatives or []) if x][:8]
+        tagged_iids = list(dict.fromkeys(i for i in tagged_iids if i and i != "None"))
+        if tagged_iids:
+            if req.e2ee:
+                raise HTTPException(400, "Encrypted messages cannot be attached as initiative signals")
+            if not (req.content or "").strip():
+                raise HTTPException(400, "Write a message before attaching it to an initiative")
+            if not _TAG_ROUTER:
+                raise HTTPException(503, "Initiative linking is still starting; try again in a moment")
+            try:
+                import initiatives as _initiatives
+                db_for_tags = actx.active_db() if actx else None
+                missing = [iid for iid in tagged_iids
+                           if not _initiatives.get_initiative(iid, target=db_for_tags, detail=False)]
+            except HTTPException:
+                raise
+            except Exception as _e:                            # noqa: BLE001
+                print("livechat initiative tag validation failed:", _e)
+                raise HTTPException(503, "Could not verify the selected initiative; try again in a moment")
+            if missing:
+                raise HTTPException(404, "One or more selected initiatives no longer exist")
         body = req.dict()
         nonce = body.pop("nonce", "")
         msg = store.create_message(body)
@@ -679,10 +706,7 @@ def register(app):
         # PLAINTEXT request content (skip e2ee rooms — the server can't read those) and capture the active
         # workspace db NOW (the contextvar won't reach the daemon thread).
         try:
-            # tagged_initiatives may be id strings OR {id,name} objects (the name is denormalized for display)
-            iids = [str(x.get("id") if isinstance(x, dict) else x) for x in (req.tagged_initiatives or []) if x][:8]
-            iids = [i for i in iids if i and i != "None"]
-            if iids and _TAG_ROUTER and not req.e2ee and (req.content or "").strip():
+            if tagged_iids:
                 me = _me()
                 author = {"id": me.get("id") or msg.get("author_id") or "",
                           "name": msg.get("author_name") or me.get("name") or "Teammate",
@@ -690,8 +714,11 @@ def register(app):
                           "email": me.get("email") or ""}
                 db = actx.active_db() if actx else None
                 wid = actx.active_workspace_id() if actx else None
-                threading.Thread(target=_TAG_ROUTER, args=(req.content, iids, author, db, wid),
-                                 daemon=True).start()
+                def _route_tag():
+                    receipt = _TAG_ROUTER(req.content, tagged_iids, author, db, wid)
+                    if not isinstance(receipt, dict) or int(receipt.get("created") or 0) != len(tagged_iids):
+                        print("livechat tag routing incomplete:", receipt)
+                threading.Thread(target=_route_tag, daemon=True).start()
         except Exception as _e:                              # noqa: BLE001
             print("livechat tag routing failed:", _e)
         # ── @Vernais ────────────────────────────────────────────────────────────────────────────
@@ -799,6 +826,13 @@ def register(app):
             raise HTTPException(400, "Nothing selected")
 
         from . import agent_capture
+        try:
+            # The choice is intentionally applied only to server-sourced proposal items.  A browser
+            # gets to choose among offered destinations (or create new); it cannot direct a chat
+            # transcript into an initiative the proposal did not expose.
+            items = agent_capture.apply_targets(items, req.targets)
+        except ValueError as _e:
+            raise HTTPException(400, str(_e))
         created, errors = agent_capture.commit(items, card, existing, actor=_me())
         card = {**card, "state": "committed", "committed_by": _me().get("id") or "",
                 "committed_at": store._now(), "created": created,

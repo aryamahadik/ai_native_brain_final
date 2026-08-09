@@ -26,10 +26,10 @@ async function call(path, { method = 'GET', body = null } = {}) {
 export const bootstrap = () => call('/api/livechat/bootstrap');
 
 // ── @Vernais interactive cards ──────────────────────────────────────────────
-// `keys` are only the items the human ticked; the SERVER re-reads those items from the stored card,
-// so this request cannot introduce a proposal the agent never made.
-export const cardAction = (mid, action, keys = []) =>
-  call(`/api/livechat/messages/${mid}/card`, { method: 'POST', body: { action, keys } });
+// `keys` are only the items the human ticked. `targets` may be "new" or an initiative ID the stored
+// card already offered for that exact item; the SERVER re-reads and validates both before writing.
+export const cardAction = (mid, action, keys = [], targets = {}) =>
+  call(`/api/livechat/messages/${mid}/card`, { method: 'POST', body: { action, keys, targets } });
 export const getRoster = () => call('/api/livechat/roster').then((d) => d.roster || []);
 
 // ── channels + categories ────────────────────────────────────────────────────

@@ -649,6 +649,89 @@ def gate_normal_chat_fallback():
           "the run receipt records the fallback model that actually answered")
 
 
+def gate_initiative_capture():
+    """G16 — a natural @Vernais request reaches the human-confirmed initiative flow.
+
+    This pins the regression introduced by making normal Wire chat tool-free: the former
+    ``propose_initiatives`` tool became unreachable, so the agent could promise to check initiatives
+    but never render a card.  The card must now be created on the normal path, and a person must be
+    able to choose an offered existing initiative or explicitly create a new one.
+    """
+    print("\nG16 initiative capture + target choice")
+    from unittest.mock import patch
+    from livechat import agent, agent_capture
+
+    check("G16", agent._initiative_capture_requested("attach this to one of the initiatives"),
+          "natural attach request enters initiative capture")
+    check("G16", agent._initiative_capture_requested("please create an initiative for this"),
+          "natural create request enters initiative capture")
+    check("G16", not agent._initiative_capture_requested("what initiatives are active?"),
+          "a question about initiatives does not create a proposal")
+
+    offered = {"key": "c1", "title": "Checkout failures", "action": "create", "match": None,
+               "matches": [{"initiative_id": "ini_a", "human_id": "INI-1", "name": "Checkout reliability", "score": .7},
+                           {"initiative_id": "ini_b", "human_id": "INI-2", "name": "Mobile checkout", "score": .6}]}
+    to_existing = agent_capture.apply_targets([offered], {"c1": "ini_b"})[0]
+    check("G16", to_existing["action"] == "attach" and to_existing["match"]["initiative_id"] == "ini_b",
+          "a card may attach only to a matching initiative the server offered")
+    to_new = agent_capture.apply_targets([offered], {"c1": "new"})[0]
+    check("G16", to_new["action"] == "create" and to_new["match"] is None,
+          "the same proposal can instead create a new initiative")
+    try:
+        agent_capture.apply_targets([offered], {"c1": "not_offered"})
+        bad_target_rejected = False
+    except ValueError:
+        bad_target_rejected = True
+    check("G16", bad_target_rejected, "an arbitrary client-supplied initiative id is rejected")
+
+    # End to end, with all persistence/network boundaries replaced: an explicit mention obtains a
+    # proposal, attaches it to the final agent reply, and never invokes the normal chat model to make
+    # a vague promise instead.
+    import memory
+    finished, updates, normal_calls = [], [], []
+    proposal = {"type": "initiative_proposal", "id": "prop_1", "state": "open", "items": [offered]}
+    with (
+        patch.object(agent, "actx", None),
+        patch.object(agent, "_asker_can_use", return_value=(True, "")),
+        patch.object(agent.ident, "agent_author", return_value={"id": "vernais", "name": "Vernais"}),
+        patch.object(agent, "_post", return_value={"id": "agent_capture_reply"}),
+        patch.object(agent, "_typing"),
+        patch.object(agent, "_cancel_for", return_value=lambda: False),
+        patch.object(agent.agent_context, "assemble", return_value={
+            "text": "[THIS CONVERSATION — last 1 messages (cap 50)]\n[A] Arya: checkout errors rose",
+            "tokens": 20, "parts": [], "stats": {"order": ["channel"], "window": {"mode": "recent"}},
+        }),
+        patch.object(agent, "_spec", return_value=({"id": "primary", "provider": "test"}, "deepseek-v4-flash")),
+        patch.object(agent_capture, "build_proposal", return_value=(proposal, "Choose where to save it.")) as build,
+        patch.object(agent, "_normal_chat_events", side_effect=lambda *_a: normal_calls.append(True)),
+        patch.object(agent, "_finish", side_effect=lambda mid, body, *_a, **kw: finished.append((mid, body, kw.get("card")))),
+        patch.object(agent.store, "set_agent_run", side_effect=lambda _rid, **kw: updates.append(kw)),
+        patch.object(agent, "_audit"),
+        patch.object(memory, "remember_turn"),
+    ):
+        agent._run(
+            run={"id": "run_capture"}, request="attach this to one of the initiatives", scope="channel",
+            parent_id="channel_1", thread_id="", source_message_id="source_1", recips=None, db=None,
+            kg_db=None, workspace_id="workspace_1", asker={"id": "arya", "name": "Arya"}, channel_name="general",
+        )
+    check("G16", build.call_args.kwargs.get("allow_single") is True,
+          "an explicit capture may use one prior substantive chat message")
+    check("G16", not normal_calls, "capture does not fall through to a generic model reply")
+    check("G16", finished == [("agent_capture_reply", "Choose where to save it.", proposal)],
+          "the proposal card and its direct answer persist together")
+    check("G16", any(u.get("status") == "done" and u.get("model") == "initiative-capture" for u in updates),
+          "the run receipt identifies the initiative-capture path")
+
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    api_src = (root / "livechat" / "api_routes.py").read_text(encoding="utf-8")
+    check("G16", "apply_targets(items, req.targets)" in api_src,
+          "the card endpoint validates destination choices against its stored proposal")
+    router_src = (root / "server.py").read_text(encoding="utf-8")
+    check("G16", '"created": created' in router_src and '"signal_storage_failed"' in router_src,
+          "chat-to-initiative routing returns a durable per-signal receipt")
+
+
 def main():
     print("=" * 74)
     print("@Vernais Wire agent — verification gates")
@@ -656,7 +739,7 @@ def main():
     for g in (gate_mentions, gate_author, gate_whitelist, gate_budgets, gate_context,
               gate_tool_scope, gate_links, gate_prompt, gate_index_privacy, gate_loop_guards,
               gate_event_keys, gate_turn_identity, gate_always_resolves, gate_prewarm,
-              gate_normal_chat_fallback):
+              gate_normal_chat_fallback, gate_initiative_capture):
         try:
             g()
         except Exception as e:                                # noqa: BLE001
