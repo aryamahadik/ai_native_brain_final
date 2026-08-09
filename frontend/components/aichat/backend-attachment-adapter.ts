@@ -215,6 +215,8 @@ const fenceSafe = (t: string) =>
    parsing forward actually runs out of document. */
 function modelText(a: ChatArtifact, text: string): string {
   const head = [
+    // Storage id first so the model can pass id="fil_…" to analyze_data — not the display name.
+    a.id ? `id="${attr(a.id)}"` : "",
     `name="${attr(a.name)}"`,
     a.mime ? `type="${attr(a.mime)}"` : "",
     `chars="${a.chars}"`,

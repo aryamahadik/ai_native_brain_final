@@ -572,6 +572,7 @@ async function typeOut(writer: { write: (chunk: any) => void }, id: string, text
 // and a lazy match keeps two attachments on one message from being swallowed as a single block.
 const ATTACHMENT_BLOCK = /<attachment\b([^>]*)>[\s\S]*?<\/attachment>/gi;
 const ATTACHMENT_NAME = /name="([^"]*)"/i;
+const ATTACHMENT_ATTR_ID = /(?:^|\s)id="([^"]*)"/i;
 
 /** The LAST attachment's stored id, recovered from the `file` part's URL.
  *
@@ -581,6 +582,15 @@ const ATTACHMENT_NAME = /name="([^"]*)"/i;
  *  total as a whole one. The analysis runs server-side against the stored file instead.
  *  Same URL shape as `artifactIdFromUrl` in components/aichat/backend-attachment-adapter.ts. */
 const ATTACHMENT_ID_RE = /\/api\/storage\/item\/([^/]+)\//;
+
+/** Storage ids are `fil_` + hex (`storage/store.py`). A filename is NOT an id — the model used to
+ *  pass `name="Web scrape · jiffy shirts.json"` as `attachment_id` and the backend returned
+ *  "that attachment was not found", then fell back toward hand-written HTML / timeout. */
+const STORAGE_ITEM_ID_RE = /^fil_[a-f0-9]{8,32}$/i;
+
+function isStorageItemId(s: string): boolean {
+  return STORAGE_ITEM_ID_RE.test((s || "").trim());
+}
 
 function lastAttachmentId(messages: unknown[]): string {
   const msgs = (messages as { parts?: { type?: string; data?: string }[] }[]) || [];
@@ -594,6 +604,83 @@ function lastAttachmentId(messages: unknown[]): string {
     }
   }
   return "";
+}
+
+function normAttachName(s: string): string {
+  return String(s || "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+}
+
+/** Every attachment on the turn, in chronological order — `{id, name}` pairs so a model that
+ *  passes the DISPLAY filename (the only thing it reliably sees) still resolves to `fil_…`. */
+function listStoredAttachments(
+  messages: unknown[],
+): { id: string; name: string }[] {
+  const out: { id: string; name: string }[] = [];
+  const msgs =
+    (messages as {
+      parts?: { type?: string; text?: string; data?: string }[];
+    }[]) || [];
+  for (const m of msgs) {
+    const blocks: { name: string; eid: string }[] = [];
+    const ids: string[] = [];
+    for (const p of m?.parts ?? []) {
+      if (p?.type === "text" && typeof p.text === "string") {
+        ATTACHMENT_BLOCK.lastIndex = 0;
+        let match: RegExpExecArray | null;
+        while ((match = ATTACHMENT_BLOCK.exec(p.text))) {
+          const attrs = match[1] ?? "";
+          blocks.push({
+            name: ATTACHMENT_NAME.exec(attrs)?.[1] || "",
+            eid: (ATTACHMENT_ATTR_ID.exec(attrs)?.[1] || "").trim(),
+          });
+        }
+      }
+      if (p?.type === "file" && typeof p.data === "string") {
+        const mid = ATTACHMENT_ID_RE.exec(p.data);
+        if (mid) ids.push(decodeURIComponent(mid[1]));
+      }
+    }
+    const n = Math.max(blocks.length, ids.length);
+    for (let i = 0; i < n; i++) {
+      const b = blocks[i];
+      const fromAttr = b?.eid && isStorageItemId(b.eid) ? b.eid : "";
+      const id = fromAttr || ids[i] || "";
+      if (!id) continue;
+      out.push({ id, name: b?.name || "" });
+    }
+  }
+  return out;
+}
+
+/** Resolve what the model passed as `attachment_id` to a real storage id.
+ *
+ *  Precedence: a real `fil_…` id wins as-is → else match by filename against this turn's
+ *  attachments → else the ambient latest attachment. A bare filename must NEVER be forwarded to
+ *  the insights API (it 404s as "that attachment was not found"). */
+function resolveAttachmentId(
+  explicit: string | undefined,
+  ambient: string,
+  catalog: { id: string; name: string }[],
+): string {
+  const raw = (explicit || "").trim();
+  if (!raw) return ambient || "";
+  if (isStorageItemId(raw)) return raw;
+  const want = normAttachName(raw);
+  if (want && catalog.length) {
+    const rev = [...catalog].reverse();
+    const exact = rev.find((a) => a.name && normAttachName(a.name) === want);
+    if (exact) return exact.id;
+    const soft = rev.find((a) => {
+      if (!a.name) return false;
+      const n = normAttachName(a.name);
+      return n.endsWith(want) || want.endsWith(n) || n.includes(want) || want.includes(n);
+    });
+    if (soft) return soft.id;
+  }
+  return ambient || "";
 }
 
 /* ── ONE BAD LINE MUST NOT BLANK THE PAGE ─────────────────────────────────────
@@ -749,11 +836,12 @@ function wantsAttachedDataReport(q: string): boolean {
  *  measured: the model still opened render_html and timed out mid-argument before execute ran. */
 const DATA_ATTACHMENT_DIRECTIVE = [
   "THIS TURN ATTACHED A DATA FILE TO ANALYSE. Absolute rules for THIS turn only:",
-  "1. Call analyze_data FIRST (omit attachment_id unless several files are attached — it defaults to the latest).",
+  "1. Call analyze_data FIRST. Prefer OMITTING attachment_id (it defaults to the latest file). If you must pass one, use ONLY the storage id from the attachment tag's id=\"fil_…\" attribute — NEVER the filename (name=\"…\"). A bare filename 404s.",
   "2. Read the returned counts and the theme AUDIT. If a theme matched on a bad substring, pass a tuned `themes` lexicon and call analyze_data again BEFORE any report.",
   "3. Call build_report with ONLY a narrative (title, tiles, chart titles, quotes, recommendations, caveats) — never HTML, never hand-typed counts that are not in analyze_data's output.",
   "4. NEVER call render_html this turn. NEVER call search_scraped_data for this file — the file is already attached; searching the KG scrape corpus is a different ask.",
-  "5. After the tools finish, write ONE to THREE short sentences pointing at the report beside the chat. Do not paste the report into the reply.",
+  "5. If analyze_data returns ok:false, say so briefly — do NOT invent charts from the truncated attachment text in chat.",
+  "6. After the tools finish, write ONE to THREE short sentences pointing at the report beside the chat. Do not paste the report into the reply.",
 ].join("\n");
 
 /* The prior conversation, formatted for the investigator's `context` (#5 chat-context-as-evidence): the
@@ -875,10 +963,12 @@ function makeTools(
   reportDraftId = "",
   /** When true, render_html refuses so a data-file turn cannot invent a dashboard by hand. */
   blockHtmlForData = false,
+  /** Turn attachments `{id, name}` — so a model-passed filename still resolves to `fil_…`. */
+  attachmentCatalog: { id: string; name: string }[] = [],
 ) {
-  /** Prefer an explicit id the model named; fall back to the turn's ambient last attachment. */
+  /** Map whatever the model passed (id OR filename OR empty) onto a real storage id. */
   const resolveAttachment = (explicit?: string) =>
-    (explicit || "").trim() || attachmentId || "";
+    resolveAttachmentId(explicit, attachmentId, attachmentCatalog);
 
   return {
     lookup_integration_data: tool({
@@ -1288,10 +1378,15 @@ function makeTools(
         "'analyse / visualise / what are people saying' request about an attached file — before " +
         "you form any conclusion, because the counts here are the evidence. Then read the audit: " +
         "if a theme matched on a substring that does not really mean that theme, or a detractor " +
-        "matched nothing, pass a tuned `themes` lexicon and call it again.",
+        "matched nothing, pass a tuned `themes` lexicon and call it again. Prefer OMITTING " +
+        "attachment_id (defaults to the latest file). If you pass one, use ONLY id=\"fil_…\" from " +
+        "the attachment tag — NEVER the filename.",
       inputSchema: z.object({
         attachment_id: z.string().optional()
-          .describe("optional storage id when several files are attached; defaults to the latest"),
+          .describe(
+            "optional storage id fil_… from the attachment tag's id attribute; omit to use the " +
+            "latest file. Do NOT pass the filename (name=\"…\") — it is not an id.",
+          ),
         themes: z.record(z.string(), z.string()).optional()
           .describe("optional tuned lexicon {label: regex}, counted on the full text of each record"),
         cohorts: z.record(z.string(), z.array(z.string())).optional()
@@ -1299,7 +1394,14 @@ function makeTools(
       }),
       execute: async (input) => {
         const id = resolveAttachment(input.attachment_id);
-        if (!id) return { ok: false, error: "no attached file to analyse" };
+        if (!id) {
+          return {
+            ok: false,
+            error:
+              "no attached file to analyse — attach a JSON/CSV/JSONL file, or pass attachment_id " +
+              "as the fil_… storage id (not the filename)",
+          };
+        }
         try {
           const d = await backendJson(cookie, "/api/insights/analyze", {
             method: "POST",
@@ -1322,7 +1424,9 @@ function makeTools(
         "Call again with a revised narrative to update the same report.",
       inputSchema: z.object({
         attachment_id: z.string().optional()
-          .describe("optional storage id; must be the same file analyze_data measured"),
+          .describe(
+            "optional storage id fil_…; must be the same file analyze_data measured. Do NOT pass a filename.",
+          ),
         narrative: z.object({
           title: z.string().describe("the report headline"),
           subtitle: z.string().optional().describe("n, sources, scrape date"),
@@ -2553,6 +2657,7 @@ async function runTurn(req: Request): Promise<Response> {
      execute, (3) force analyze_data on step 0, and (4) strip render_html from activeTools
      on every later step. Inventing a landing page beside a logo PNG is unaffected. */
   const attachmentId = lastAttachmentId(messages);
+  const attachmentCatalog = listStoredAttachments(messages);
   const dataReportTurn =
     !!attachmentId &&
     attachmentLooksLikeRecords(messages) &&
@@ -2568,6 +2673,7 @@ async function runTurn(req: Request): Promise<Response> {
     attachmentId,
     lastToolCallId(messages, "build_report"),
     dataReportTurn,
+    attachmentCatalog,
   );
   // Derived from the live registry so a new tool cannot silently stay available for inventing HTML
   // while analyze_data is forced — and so we never hand-maintain a stale name list.

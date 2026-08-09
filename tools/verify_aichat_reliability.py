@@ -33,6 +33,9 @@ family shares one shape: a failure that renders as a success, or as four words w
          found in data" on a real 98-record scrape — a blank dashboard delivered as a success.
          Design 2 had the model compute and write the numbers itself: correct, but still 15 KB into
          one tool argument, MEASURED at 390s / 659s / 906s.
+  G16    The model passed attachment_id = the DISPLAY filename → "that attachment was not found"
+         forever, then fell back to inventing HTML from truncated chat text.  resolveAttachmentId
+         maps a filename onto fil_… (or ambient) before the insights API is called; EXECUTED.
   G10    The dependency audit, so a fixed tree stays fixed.
 
 INTERPRETER.  G8's backend half imports `chat_files`/`chat_artifacts`, which live in the SERVER's
@@ -468,6 +471,61 @@ def g15_insight_pipeline(src: str) -> None:
     ok("attached scrape+graphs is NOT routed to search_scraped_data",
        "do NOT route it to search_scraped_data" in src
        or "NOT route it to search_scraped_data" in src)
+
+    # ── G16: a DISPLAY filename must never be forwarded as attachment_id ─────────────────────────
+    # Measured failure: analyze_data({attachment_id: "Web scrape · jiffy shirts.json"}) →
+    # "that attachment was not found" ×N → model invents HTML from truncated chat text → timeout.
+    print("\nG16 — filename-as-attachment_id resolves to fil_…")
+    ok("resolveAttachmentId exists", "function resolveAttachmentId(" in src)
+    ok("storage ids are recognised as fil_+hex", "STORAGE_ITEM_ID_RE" in src and "fil_" in src)
+    ok("the turn builds an id↔name catalog",
+       "function listStoredAttachments(" in src
+       and "listStoredAttachments(messages)" in src)
+    ok("makeTools resolves through resolveAttachmentId (not raw string)",
+       re.search(
+           r"resolveAttachment\s*=\s*\([^)]*\)\s*=>\s*resolveAttachmentId\(",
+           src,
+       ) is not None)
+    ok("makeTools takes the catalog", "attachmentCatalog" in src)
+    # Source stores the attribute as id=\"fil_…\" inside a TS string — match the intent, not a
+    # particular escape form.
+    ok("the directive forbids passing the filename",
+       "NEVER the filename" in src
+       and "OMITTING attachment_id" in src
+       and ("fil_" in src or "fil_…" in src))
+    adapter = read(os.path.join(ROOT, "frontend", "components", "aichat",
+                                "backend-attachment-adapter.ts"))
+    ok("the <attachment> envelope carries the storage id",
+       'id="${attr(a.id)}"' in adapter)
+
+    driver = os.path.join(ROOT, "tools", "_verify_attachment_resolve.mjs")
+    if not os.path.exists(driver):
+        skip("resolveAttachmentId behaviour", "driver missing")
+    else:
+        try:
+            r = subprocess.run(["node", driver, ROUTE], capture_output=True, text=True, timeout=60)
+        except FileNotFoundError:
+            skip("resolveAttachmentId behaviour", "node not on PATH")
+            r = None
+        except subprocess.TimeoutExpired:
+            ok("resolveAttachmentId driver completed", False, "timed out")
+            r = None
+        if r is not None:
+            if r.returncode != 0:
+                ok("resolveAttachmentId driver ran", False, (r.stderr or r.stdout)[-300:].strip())
+            else:
+                try:
+                    res = json.loads([l for l in r.stdout.strip().splitlines() if l.startswith("{")][-1])
+                except Exception:
+                    ok("resolveAttachmentId driver emitted JSON", False, r.stdout[-300:])
+                    res = None
+                if res is not None:
+                    if res.get("unsupported"):
+                        skip("resolveAttachmentId behaviour",
+                             f"node cannot strip types ({res['unsupported']})")
+                    else:
+                        for c in res["cases"]:
+                            ok(f"[resolve] {c['name']}", c["pass"], c.get("detail", ""))
 
     # ── anti-resurrection: the two failed designs must not come back ─────────────────────────────
     for gone in ("DATA_PLACEHOLDER", "injectAttachmentData", "__ATTACHMENT_JSON__"):
