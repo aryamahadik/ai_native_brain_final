@@ -11,7 +11,7 @@ import json
 from fastapi import FastAPI
 
 from insights import api_routes
-from insights.api_routes import AttachmentProfileReq, DocumentReq, ReportReq
+from insights.api_routes import AttachmentProfileReq, DiagramReq, DocumentReq, ReportReq
 from pages import html_artifacts
 
 
@@ -33,6 +33,7 @@ def main() -> None:
     api_routes.register(app)
     profile_ep = endpoint(app, "/api/insights/attachment-profile")
     document_ep = endpoint(app, "/api/insights/document")
+    diagram_ep = endpoint(app, "/api/insights/diagram")
     report_ep = endpoint(app, "/api/insights/report")
 
     old_load_source = api_routes._load_source
@@ -56,6 +57,10 @@ def main() -> None:
         check("document endpoint returns artifact metadata", d["ok"] and d["artifact_id"] == "ha_test_1" and "html" not in d)
         check("document endpoint stores a full source-derived HTML page", stored[-1]["html"].startswith("<!doctype html>") and "Why it matters" in stored[-1]["html"])
         check("document endpoint honors its stable revision key", stored[-1]["draft_id"] == "doc:one")
+        d = diagram_ep(None, DiagramReq(attachment_id="fil_test", title="System map", draft_id="diagram:one"))
+        check("diagram endpoint returns artifact metadata", d["ok"] and d["artifact_id"] == "ha_test_2" and "html" not in d)
+        check("diagram endpoint stores an SVG architecture map", "architecture-svg" in stored[-1]["html"] and "System map" in stored[-1]["html"])
+        check("diagram endpoint honors its stable revision key", stored[-1]["draft_id"] == "diagram:one")
 
         data = json.dumps({"items": [
             {"status": "open", "team": "North"},
@@ -71,7 +76,7 @@ def main() -> None:
             attachment_id="fil_test", title="Ticket overview", draft_id="data:one",
             narrative={"title": "Ticket overview", "summary": "Measured directly from the file."},
         ))
-        check("generic report endpoint returns artifact metadata", r["ok"] and r["artifact_id"] == "ha_test_2" and "html" not in r)
+        check("generic report endpoint returns artifact metadata", r["ok"] and r["artifact_id"] == "ha_test_3" and "html" not in r)
         check("generic report endpoint stores a complete page", stored[-1]["html"].startswith("<!doctype html>") and "Ticket overview" in stored[-1]["html"])
     finally:
         api_routes._load_source = old_load_source

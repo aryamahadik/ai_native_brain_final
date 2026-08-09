@@ -573,6 +573,10 @@ const GENERATING: Record<string, { verb: string; detail: string }> = {
   // Source stays server-side; this phase means the deterministic renderer is reading and
   // typesetting it, not that the model is streaming another long document argument.
   build_document: { verb: "Preparing the document", detail: "reading and typesetting the source" },
+  // A source-derived SVG map starts as a tool part before the renderer reads the attachment, so
+  // this is the first thing a person sees for an architecture request — never a frozen reasoning
+  // paragraph while a model is still deciding how to write SVG.
+  build_diagram: { verb: "Creating the architecture diagram", detail: "mapping source stages" },
   draft_page: { verb: "Writing the page", detail: "drafting the content" },
 };
 
@@ -684,7 +688,10 @@ export const PageDraftFooter: FC = () => {
       const p = list[i];
       if (p?.type !== "tool-call" || !p.toolCallId) continue;
       // Server-rendered reports/documents store the same sandboxed HTML artifact as render_html.
-      if (p.toolName === "render_html" || p.toolName === "build_report" || p.toolName === "build_document") {
+      if (
+        p.toolName === "render_html" || p.toolName === "build_report" ||
+        p.toolName === "build_document" || p.toolName === "build_diagram"
+      ) {
         return { part: p, html: true };
       }
       if (p.toolName === "draft_page" && !page) page = p;

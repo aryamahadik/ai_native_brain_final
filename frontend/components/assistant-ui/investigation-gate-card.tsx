@@ -296,7 +296,8 @@ function useGeneratedDocs(active: boolean): ThreadFile[] {
                          icon: p.result.icon || "", markdown: String(p.result.markdown) },
           });
         } else if (
-          (p.toolName === "render_html" || p.toolName === "build_report") &&
+          (p.toolName === "render_html" || p.toolName === "build_report" ||
+            p.toolName === "build_document" || p.toolName === "build_diagram") &&
           p.result.artifact_id
         ) {
           seen.add(p.toolCallId);

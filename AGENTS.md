@@ -2816,8 +2816,15 @@ still writing” failure: the renderer/storage/iframe could not begin until the 
 `frontend/app/api/aichat/route.ts` now asks the authenticated server-side
 `POST /api/insights/attachment-profile` to classify the original stored bytes by declared extension
 plus parse validation (never by a regex over the 120k-capped model copy). A document (`.md`, text,
-Word, PDF, slides, etc.) is forced through `build_document` → `POST /api/insights/document` →
-`insights/document.py`; JSON/JSONL/CSV/spreadsheets are forced through
+Word, PDF, slides, etc.) bypasses the model entirely: the route immediately emits a real
+`build_document` tool part, then calls `POST /api/insights/document` → `insights/document.py`.
+An explicit architecture / block / flow diagram request emits `build_diagram` first and calls
+`POST /api/insights/diagram` → `insights/diagram.py`, which derives safe labelled SVG blocks and
+layer flow from source headings and stages. The dot-matrix therefore appears before any renderer
+work begins; it does not wait for model reasoning or an unfinished native tool argument. If a
+preflight deployment mismatch occurs, the filename-safe type fallback keeps the raw-HTML lane
+closed and reports a clear artifact error rather than timing out. JSON/JSONL/CSV/spreadsheets are
+forced through
 `analyze_data` → `build_report` → the existing review renderer or `insights/generic.py`.
 `render_html` remains only for a small page the model invents from scratch and is hard-refused on
 either attachment-artifact lane.
@@ -2832,11 +2839,12 @@ the generic data renderer profiles every record then bounds only displayed schem
 detail. Rated corpora retain the specialised evidence/report pipeline. Artifact revisions use a
 stable thread+attachment draft key, not a prior tool-call id, so revisions update the same preview.
 
-The card treats `build_document` like `build_report`/`render_html`, reports a visible retryable
+The card treats `build_document` and `build_diagram` like `build_report`/`render_html`, reports a visible retryable
 preview-fetch error, and changes its dot-matrix label from actual argument bytes to “saving and
 validating” once server-side rendering begins—no frozen byte counter. Coverage:
 `python3 -m tools.verify_document_artifact`, `verify_generic_artifact`,
-`verify_attachment_artifact_pipeline`, `verify_attachment_artifact_endpoints`, and
+`verify_attachment_artifact_pipeline`, `verify_attachment_artifact_endpoints`,
+`verify_diagram_artifact`, and
 `tools/verify_aichat_reliability.py`. The supplied 60 KB Markdown guide renders fully (25 headings,
 22 TOC entries); the supplied 149 KB Jiffy scrape is read as all 98 records, never its capped chat
 copy.

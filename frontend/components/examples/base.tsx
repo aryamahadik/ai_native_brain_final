@@ -145,7 +145,8 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
       name === "export_page" ||
       name === "render_html" ||
       name === "build_report" ||
-      name === "build_document"
+      name === "build_document" ||
+      name === "build_diagram"
     ) {
       return [];
     }
@@ -158,7 +159,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
 // unchanged key serves the OLD group tree and a newly-ungrouped card silently stays buried.
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
-] = "atmos-cot-groupby-v8-document-artifact";
+] = "atmos-cot-groupby-v9-document-artifact";
 
 /**
  * A collapsible tool-call group whose header keeps animating for as long as
@@ -402,6 +403,12 @@ const WebToolUIs: FC = () => {
   // Long-form attachment renderer — same HTML-artifact card and sandboxed preview as a report.
   useAssistantToolUI({
     toolName: "build_document",
+    render: HtmlArtifactCard,
+    display: "standalone",
+  });
+  // Source-derived architecture map — same sandboxed HTML preview/card as a document.
+  useAssistantToolUI({
+    toolName: "build_diagram",
     render: HtmlArtifactCard,
     display: "standalone",
   });

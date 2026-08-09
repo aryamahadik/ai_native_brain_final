@@ -826,6 +826,7 @@ function lastUserText(messages: unknown[]): string {
 }
 
 type AttachmentArtifactMode = "records" | "document";
+type DocumentArtifactKind = "document" | "diagram";
 
 /** Whether the user is asking us to turn their attachment into something visual.
  *
@@ -835,6 +836,16 @@ type AttachmentArtifactMode = "records" | "document";
  */
 function wantsAttachmentArtifact(q: string): boolean {
   return /\b(html|web\s*page|webpage|artifact|dashboard|report|visuali[sz]e?|chart|graph|beautiful|render|convert|turn (?:this|it) into|make (?:this|it)|presentation)\b/i.test(
+    q || "",
+  );
+}
+
+/** A diagram is a document-derived artifact, but its presentation contract is different from a
+ * reader page.  Keep this intent check narrow: words such as “chart” and “graph” on a data file
+ * still belong to the measured data-report lane, while “architecture / block diagram / flow” on a
+ * document gets a source-driven SVG map without asking a model to type SVG. */
+function wantsArchitectureDiagram(q: string): boolean {
+  return /\b(?:architecture|architectural|block\s*(?:diagram|map)|system\s*(?:diagram|map)|flow\s*(?:diagram|map)|flowchart|diagram)\b/i.test(
     q || "",
   );
 }
@@ -868,6 +879,28 @@ async function profileAttachment(
     console.warn("[aichat] attachment preflight unavailable:", errDump(e));
     return null;
   }
+}
+
+/* A deployment may briefly have a newer chat route in front of an older API process.  That was the
+ * exact production failure: a 404 preflight silently meant “let render_html retype the whole file”.
+ * A filename is enough for a SAFE fallback classification; it is never used to read or identify the
+ * file, only to keep raw-HTML generation closed until the authenticated backend is back. */
+const DOCUMENT_ATTACHMENT_EXTS = new Set([
+  "md", "markdown", "mdx", "txt", "rtf", "doc", "docx", "docm", "odt", "pdf", "html", "htm", "ppt", "pptx", "odp", "epub", "pages",
+]);
+const RECORD_ATTACHMENT_EXTS = new Set([
+  "json", "jsonl", "ndjson", "csv", "tsv", "tab", "xlsx", "xls", "xlsm", "ods", "numbers",
+]);
+
+function filenameArtifactMode(
+  catalog: { id: string; name: string }[],
+  attachmentId: string,
+): AttachmentArtifactMode | null {
+  const name = [...catalog].reverse().find((item) => item.id === attachmentId)?.name || "";
+  const ext = name.includes(".") ? name.split(".").pop()?.trim().toLowerCase() || "" : "";
+  if (DOCUMENT_ATTACHMENT_EXTS.has(ext)) return "document";
+  if (RECORD_ATTACHMENT_EXTS.has(ext)) return "records";
+  return null;
 }
 
 /** Injected when this turn must use the insight pipeline. Soft prompts alone do not hold —
@@ -1013,7 +1046,7 @@ function lastDraftPageId(messages: unknown[]): string {
 function attachmentArtifactDraftId(
   messages: unknown[],
   attachmentId: string,
-  kind: AttachmentArtifactMode,
+  kind: AttachmentArtifactMode | "diagram",
 ): string {
   const rootId = (messages as { id?: unknown }[])
     .map((m) => (typeof m?.id === "string" ? m.id.trim() : ""))
@@ -2700,6 +2733,85 @@ function missingKeyResponse(messages: unknown[], keyEnv: string) {
 
 /* The turn itself. `POST` below is a thin wrapper that guarantees every throw in here still
    reaches the user as readable chat text — see the wrapper for why that is not optional. */
+/**
+ * Direct artifact stream for a document attachment.
+ *
+ * There is intentionally no model call in this path.  A Markdown plan already contains the
+ * structure needed for a reader page or architecture map, and waiting for a model to decide to
+ * invoke a tiny tool is still a pre-tool silent gap.  More importantly, a fallback to
+ * `render_html` asks the model to serialise an entire page before any tool can execute — the exact
+ * timeout in the user's screenshot.  Emit the real tool call first, then let the authenticated
+ * backend read/render/store the original bytes.  The dot-matrix indicator therefore appears
+ * immediately and its “saving and validating” phase describes actual work, not simulated progress.
+ */
+function directDocumentArtifactResponse(
+  messages: unknown[],
+  cookie: string,
+  attachmentId: string,
+  draftId: string,
+  kind: DocumentArtifactKind,
+) {
+  const isDiagram = kind === "diagram";
+  const toolName: "build_diagram" | "build_document" = isDiagram
+    ? "build_diagram"
+    : "build_document";
+  const endpoint = isDiagram ? "/api/insights/diagram" : "/api/insights/document";
+  const label = isDiagram ? "architecture diagram" : "HTML document";
+  const stream = createUIMessageStream({
+    originalMessages: messages as never,
+    onError: explainError,
+    execute: async ({ writer }) => {
+      const messageId = `msg-${crypto.randomUUID()}`;
+      const toolCallId = `artifact-${crypto.randomUUID().slice(0, 8)}`;
+      const input = { title: "" };
+      writer.write({ type: "start", messageId });
+      writer.write({ type: "start-step" });
+      // This pair is deliberately before the backend request.  It creates the visible live tool
+      // state immediately, whereas native model tool calls cannot exist until their whole JSON
+      // argument has arrived from the provider.
+      writer.write({ type: "tool-input-start", toolCallId, toolName });
+      writer.write({ type: "tool-input-delta", toolCallId, inputTextDelta: JSON.stringify(input) });
+      writer.write({ type: "tool-input-available", toolCallId, toolName, input });
+
+      let output: { ok: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string };
+      try {
+        const d = await backendJson(cookie, endpoint, {
+          method: "POST",
+          body: { attachment_id: attachmentId, title: "", draft_id: draftId },
+        }) as {
+          ok?: boolean; artifact_id?: string; title?: string; bytes?: number; error?: string;
+          artifact?: { id?: string; title?: string; bytes?: number };
+        };
+        output = d?.ok
+          ? {
+              ok: true,
+              artifact_id: d.artifact_id || d.artifact?.id,
+              title: d.title || d.artifact?.title || (isDiagram ? "Architecture map" : "Document"),
+              bytes: d.bytes ?? d.artifact?.bytes,
+            }
+          : { ok: false, error: d?.error || `could not build the ${label}` };
+      } catch (e) {
+        output = { ok: false, error: `could not build the ${label} (${errText(e).slice(0, 180)})` };
+      }
+      writer.write({ type: "tool-output-available", toolCallId, output });
+
+      const textId = `artifact-text-${crypto.randomUUID().slice(0, 8)}`;
+      writer.write({ type: "text-start", id: textId });
+      writer.write({
+        type: "text-delta",
+        id: textId,
+        delta: output.ok
+          ? `Created the ${label} from the complete attached source. Open the preview beside this chat.`
+          : `I couldn’t create the ${label}: ${output.error || "the renderer did not return an artifact"}.`,
+      });
+      writer.write({ type: "text-end", id: textId });
+      writer.write({ type: "finish-step" });
+      writer.write({ type: "finish" });
+    },
+  });
+  return createUIMessageStreamResponse({ stream });
+}
+
 async function runTurn(req: Request): Promise<Response> {
   // `config` (the old picker's modelName/reasoningEffort) is deliberately NOT read — the model is
   // pinned server-side so a stale client can't select one.
@@ -2748,6 +2860,53 @@ async function runTurn(req: Request): Promise<Response> {
     return webOnlyText(messages, "Add what to search after the chip — e.g. `web search latest OpenAI release`");
   }
 
+  /* ATTACHMENT ARTIFACT PRE-FLIGHT — before model selection on purpose. A reader page or a
+     source-derived architecture map does not need a provider key or a model turn at all. This is
+     the hard boundary that prevents an unavailable/stale profile endpoint from degrading into a
+     multi-minute `render_html` attempt. */
+  const attachmentId = lastAttachmentId(messages);
+  const attachmentCatalog = listStoredAttachments(messages);
+  const wantsArtifact = !!attachmentId && wantsAttachmentArtifact(text);
+  const attachmentProfile = wantsArtifact
+    ? await profileAttachment(cookie, attachmentId)
+    : null;
+  const profiledMode: AttachmentArtifactMode | null =
+    attachmentProfile?.ok &&
+    (attachmentProfile.kind === "records" || attachmentProfile.kind === "document")
+      ? attachmentProfile.kind
+      : null;
+  const attachmentArtifactMode = profiledMode || (
+    wantsArtifact ? filenameArtifactMode(attachmentCatalog, attachmentId) : null
+  );
+  const dataReportTurn = attachmentArtifactMode === "records";
+  const documentArtifactTurn = attachmentArtifactMode === "document";
+  const architectureDiagramTurn = documentArtifactTurn && wantsArchitectureDiagram(text);
+  const draftKind: AttachmentArtifactMode | "diagram" | null = architectureDiagramTurn
+    ? "diagram"
+    : attachmentArtifactMode;
+  const attachmentDraftId = draftKind
+    ? attachmentArtifactDraftId(messages, attachmentId, draftKind)
+    : "";
+
+  // An attachment artifact must never fall back to raw `render_html`. A clear, immediate reply is
+  // recoverable; silently asking the model to retype a whole file is not.
+  if (wantsArtifact && !attachmentArtifactMode) {
+    return webOnlyText(
+      messages,
+      `I couldn’t prepare this attachment as an HTML artifact${attachmentProfile?.error ? `: ${attachmentProfile.error}` : "."} ` +
+        "The file was not sent to the raw HTML generator, so it has not been truncated or timed out. Try a Markdown, text, PDF, Word, JSON, CSV, or spreadsheet file.",
+    );
+  }
+  if (documentArtifactTurn) {
+    return directDocumentArtifactResponse(
+      messages,
+      cookie,
+      attachmentId,
+      attachmentDraftId,
+      architectureDiagramTurn ? "diagram" : "document",
+    );
+  }
+
   // THE MODEL IS PINNED. There is no picker, so the client's `config` is ignored entirely: every
   // turn runs DEFAULT_MODEL at DEFAULT_REASONING_EFFORT, with FALLBACK_MODEL_IDS behind it.
   const built = [DEFAULT_MODEL, ...FALLBACK_MODEL_IDS]
@@ -2769,30 +2928,9 @@ async function runTurn(req: Request): Promise<Response> {
   // and drained into `source-url` parts once it finishes (see below).
   const sourceSink: SourceHit[] = [];
 
-  /* ATTACHMENT-ARTIFACT TURN. Do not make a format decision from model-visible text: it is
-     truncated for context safety and prose/docs can contain JSON examples. A tiny authenticated
-     preflight reads the original attachment and classifies it by declared format + parse validity.
-     Then the model gets a bounded contract:
-       records  → analyze_data → build_report
-       document → build_document
-     `render_html` is retained only for small pages invented from scratch. This means the expensive
-     file never needs to be retyped into one native tool-call argument before a preview can exist. */
-  const attachmentId = lastAttachmentId(messages);
-  const attachmentCatalog = listStoredAttachments(messages);
-  const wantsArtifact = !!attachmentId && wantsAttachmentArtifact(text);
-  const attachmentProfile = wantsArtifact
-    ? await profileAttachment(cookie, attachmentId)
-    : null;
-  const attachmentArtifactMode: AttachmentArtifactMode | null =
-    attachmentProfile?.ok &&
-    (attachmentProfile.kind === "records" || attachmentProfile.kind === "document")
-      ? attachmentProfile.kind
-      : null;
-  const dataReportTurn = attachmentArtifactMode === "records";
-  const documentArtifactTurn = attachmentArtifactMode === "document";
-  const attachmentDraftId = attachmentArtifactMode
-    ? attachmentArtifactDraftId(messages, attachmentId, attachmentArtifactMode)
-    : "";
+  // Structured attachments reach the measured data pipeline below. Document attachments already
+  // returned through `directDocumentArtifactResponse`, so neither source bytes nor a giant HTML
+  // argument ever enter the model loop.
 
   const tools = makeTools(
     cookie,

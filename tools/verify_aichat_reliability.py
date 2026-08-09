@@ -438,7 +438,24 @@ def g15_insight_pipeline(src: str) -> None:
        and "withoutAttachments(p.text)" in src)
     ok("attachment artifact revisions use a stable thread+file key",
        "function attachmentArtifactDraftId(" in src
-       and "attachmentArtifactDraftId(messages, attachmentId, attachmentArtifactMode)" in src)
+       and "attachmentArtifactDraftId(messages, attachmentId, draftKind)" in src
+       and "const draftKind" in src)
+
+    # The document path is deliberately stronger than a forced model tool call. A forced tool
+    # still cannot show a tool part until the model has emitted its own preamble/reasoning and a
+    # complete JSON argument; a direct synthetic tool call creates the live dot-matrix row first.
+    ok("document artifacts bypass the model before it can begin a raw HTML argument",
+       "function directDocumentArtifactResponse(" in src
+       and "return directDocumentArtifactResponse(" in src
+       and 'type: "tool-input-start"' in src)
+    ok("architecture requests use the source-driven diagram endpoint",
+       "wantsArchitectureDiagram" in src
+       and '"/api/insights/diagram"' in src
+       and '"build_diagram"' in src)
+    ok("a failed preflight cannot silently fall back to render_html",
+       "filenameArtifactMode" in src
+       and "if (wantsArtifact && !attachmentArtifactMode)" in src
+       and "not been truncated or timed out" in src)
 
     # ── render_html must DECLINE data, or the model will quietly go back to writing dashboards ───
     r = re.search(r"render_html: tool\(\{[\s\S]*?\n    \}\),", src)
@@ -599,7 +616,7 @@ def g13_generating_indicator() -> None:
     src = strip_comments(read(p))
 
     ok("the document-tool registry exists", re.search(r"GENERATING[^=]*=\s*\{", src) is not None)
-    for tool in ("render_html", "draft_page", "build_report", "build_document"):
+    for tool in ("render_html", "draft_page", "build_report", "build_document", "build_diagram"):
         ok(f"{tool} is registered as a document tool", re.search(rf"\b{tool}:\s*\{{\s*verb", src) is not None)
 
     # ORDERING. `last` needs a tool part carrying a toolCallId; the "is it working" answer must not

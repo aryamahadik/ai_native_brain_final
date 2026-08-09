@@ -2,6 +2,8 @@
 
     POST /api/insights/analyze   {attachment_id}                  -> probe + findings
     POST /api/insights/report    {attachment_id, narrative, ...}   -> a stored HTML artifact
+    POST /api/insights/document  {attachment_id, title}             -> a full document artifact
+    POST /api/insights/diagram   {attachment_id, title}             -> a source-driven architecture map
 
 WHY TWO CALLS AND NOT ONE. The model has to SEE the measured numbers and the quality flags before
 it can write an honest narrative — the audit step (which records matched which theme, and which
@@ -29,7 +31,7 @@ import re
 from fastapi import Request
 from pydantic import BaseModel
 
-from . import analysis, generic, render
+from . import analysis, diagram, generic, render
 
 MAX_BYTES = 32 * 1024 * 1024        # a review scrape larger than this is not a review scrape
 # Models no longer pay this context cost: document rendering starts from original storage bytes.
@@ -68,6 +70,13 @@ class AttachmentProfileReq(BaseModel):
 
 
 class DocumentReq(BaseModel):
+    attachment_id: str = ""
+    title: str = ""
+    draft_id: str = ""
+
+
+class DiagramReq(BaseModel):
+    """Presentation-only request for a source-derived architecture diagram."""
     attachment_id: str = ""
     title: str = ""
     draft_id: str = ""
@@ -462,6 +471,63 @@ def register(app):
             "title": art.get("title") or receipt.get("title"),
             "bytes": art.get("bytes") if art.get("bytes") is not None else len(html.encode("utf-8")),
             # A receipt is useful for chat logs/debugging but intentionally has no source body.
+            "receipt": receipt,
+        }
+
+    @app.post("/api/insights/diagram")
+    def insights_diagram(request: Request, req: DiagramReq):
+        """Render an architecture block diagram from the original stored document.
+
+        This deliberately accepts no model-written SVG, blocks, or source copy.  The diagram
+        renderer derives its lanes and labels from the attachment on this side of the trust
+        boundary, which means the preview can begin immediately instead of waiting for a giant
+        native tool-call argument to finish serialising.
+        """
+        source, err = _load_source(request, req.attachment_id)
+        if err:
+            return {"ok": False, "error": err}
+        profile = _profile_source(source)
+        if profile.get("kind") != "document":
+            return {
+                "ok": False,
+                "error": "that attachment is structured data; use the data-artifact pipeline instead",
+            }
+        text, meta, err = _document_source(source)
+        if err or text is None:
+            return {"ok": False, "error": err or "could not read the document"}
+        try:
+            html, receipt = diagram.build_with_meta(
+                text,
+                filename=source["name"],
+                title=req.title,
+                source_truncated=bool(meta.get("source_truncated")),
+                source_total_chars=meta.get("source_total_chars"),
+                max_source_chars=MAX_DOCUMENT_SOURCE_CHARS,
+            )
+        except Exception as e:                               # noqa: BLE001
+            print(f"[insights] diagram render failed: {type(e).__name__}: {e}", flush=True)
+            return {"ok": False, "error": f"could not render the architecture diagram ({type(e).__name__})"}
+        try:
+            from pages import html_artifacts as _hart
+            res = _hart.create(
+                html,
+                title=receipt.get("title") or req.title or "Architecture map",
+                draft_id=req.draft_id or "",
+            )
+        except Exception as e:                               # noqa: BLE001
+            print(f"[insights] diagram store failed: {type(e).__name__}: {e}", flush=True)
+            return {"ok": False, "error": f"could not store the architecture diagram ({type(e).__name__})"}
+        if not res or res.get("error"):
+            error = (res or {}).get("error") or "could not store the architecture diagram"
+            print(f"[insights] diagram store REJECTED: {error} | {len(html)} chars", flush=True)
+            return {"ok": False, "error": error}
+        art = {k: res[k] for k in ("id", "title", "bytes", "rev") if k in res}
+        return {
+            "ok": True,
+            "artifact": art,
+            "artifact_id": art.get("id"),
+            "title": art.get("title") or receipt.get("title"),
+            "bytes": art.get("bytes") if art.get("bytes") is not None else len(html.encode("utf-8")),
             "receipt": receipt,
         }
 
