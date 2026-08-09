@@ -554,6 +554,9 @@ export const PageDraftCard: ToolCallMessagePartComponent = () => null;
  * action, which is the exact mistake the Export button's own history records. */
 const GENERATING: Record<string, { verb: string; detail: string }> = {
   render_html: { verb: "Building the page", detail: "writing the document" },
+  // Narrative argument only — charts are filled server-side — but the model still streams a
+  // large JSON blob into the tool call, so the turn goes quiet the same way as render_html.
+  build_report: { verb: "Building the report", detail: "writing the narrative" },
   draft_page: { verb: "Writing the page", detail: "drafting the content" },
 };
 
@@ -635,7 +638,10 @@ export const PageDraftFooter: FC = () => {
     for (let i = list.length - 1; i >= 0; i--) {
       const p = list[i];
       if (p?.type !== "tool-call" || !p.toolCallId) continue;
-      if (p.toolName === "render_html") return { part: p, html: true };
+      // build_report stores the same sandboxed HTML artifact as render_html — same preview card.
+      if (p.toolName === "render_html" || p.toolName === "build_report") {
+        return { part: p, html: true };
+      }
       if (p.toolName === "draft_page" && !page) page = p;
     }
     return page ? { part: page, html: false } : null;

@@ -140,7 +140,14 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
     // node at all, rather than a phantom entry inside the "N tool calls" collapse.
     // `export_page` DOES render inline: it only ever fires on a turn the user opened by typing
     // "export it", so its card is that turn's whole content and belongs where it is.
-    if (name === "draft_page" || name === "export_page" || name === "render_html") return [];
+    if (
+      name === "draft_page" ||
+      name === "export_page" ||
+      name === "render_html" ||
+      name === "build_report"
+    ) {
+      return [];
+    }
     return ["group-chainOfThought", "group-tool"];
   }
   return [];
@@ -150,7 +157,7 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
 // unchanged key serves the OLD group tree and a newly-ungrouped card silently stays buried.
 (cotGroupBy as unknown as Record<symbol, string>)[
   Symbol.for("@assistant-ui/groupBy.memoKey")
-] = "atmos-cot-groupby-v6-html-artifact";
+] = "atmos-cot-groupby-v7-build-report";
 
 /**
  * A collapsible tool-call group whose header keeps animating for as long as
@@ -382,6 +389,12 @@ const WebToolUIs: FC = () => {
   // like draft_page: nothing inline — <PageDraftFooter/> draws its card after the message text
   useAssistantToolUI({
     toolName: "render_html",
+    render: HtmlArtifactCard,
+    display: "standalone",
+  });
+  // measured data report — same HtmlArtifactBody preview as render_html
+  useAssistantToolUI({
+    toolName: "build_report",
     render: HtmlArtifactCard,
     display: "standalone",
   });

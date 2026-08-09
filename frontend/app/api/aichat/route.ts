@@ -808,7 +808,18 @@ function lastDraftPageId(messages: unknown[]): string {
   return lastToolCallId(messages, "draft_page");
 }
 
-function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "", attachmentId = "") {
+function makeTools(
+  cookie: string,
+  sink: SourceHit[],
+  draftId = "",
+  htmlDraftId = "",
+  attachmentId = "",
+  reportDraftId = "",
+) {
+  /** Prefer an explicit id the model named; fall back to the turn's ambient last attachment. */
+  const resolveAttachment = (explicit?: string) =>
+    (explicit || "").trim() || attachmentId || "";
+
   return {
     lookup_integration_data: tool({
       description:
@@ -1209,26 +1220,30 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
        — which is what used to take 390-906s and arrive truncated or not at all. */
     analyze_data: tool({
       description:
-        "Measure an attached data file — reviews, tickets, survey answers, NPS comments, any JSON " +
-        "list of records. Reads the ORIGINAL file server-side (not the shortened copy you were " +
-        "shown), and returns the schema, the real record count, rating distributions, cohort " +
-        "splits, theme counts with a per-match AUDIT, candidate quotes, and data-quality flags. " +
-        "Call this FIRST for any 'analyse / visualise / what are people saying' request about an " +
-        "attached file — before you form any conclusion, because the counts here are the evidence. " +
-        "Then read the audit: if a theme matched on a substring that does not really mean that " +
-        "theme, or a detractor matched nothing, pass a tuned `themes` lexicon and call it again.",
+        "Measure an attached data file — reviews, tickets, survey answers, NPS comments, any " +
+        "JSON / JSONL / CSV list of records (spreadsheets exported as CSV or JSON work too). " +
+        "Reads the ORIGINAL file server-side (not the shortened copy you were shown), and returns " +
+        "the schema, the real record count, rating distributions, cohort splits, theme counts with " +
+        "a per-match AUDIT, candidate quotes, and data-quality flags. Call this FIRST for any " +
+        "'analyse / visualise / what are people saying' request about an attached file — before " +
+        "you form any conclusion, because the counts here are the evidence. Then read the audit: " +
+        "if a theme matched on a substring that does not really mean that theme, or a detractor " +
+        "matched nothing, pass a tuned `themes` lexicon and call it again.",
       inputSchema: z.object({
+        attachment_id: z.string().optional()
+          .describe("optional storage id when several files are attached; defaults to the latest"),
         themes: z.record(z.string(), z.string()).optional()
           .describe("optional tuned lexicon {label: regex}, counted on the full text of each record"),
         cohorts: z.record(z.string(), z.array(z.string())).optional()
           .describe("optional {label: [years]} split, e.g. {'2022-2025':['2022','2023','2024','2025'],'2026':['2026']}"),
       }),
       execute: async (input) => {
-        if (!attachmentId) return { ok: false, error: "no attached file to analyse" };
+        const id = resolveAttachment(input.attachment_id);
+        if (!id) return { ok: false, error: "no attached file to analyse" };
         try {
           const d = await backendJson(cookie, "/api/insights/analyze", {
             method: "POST",
-            body: { attachment_id: attachmentId, themes: input.themes, cohorts: input.cohorts },
+            body: { attachment_id: id, themes: input.themes, cohorts: input.cohorts },
           });
           return d?.ok ? d : { ok: false, error: d?.error || "analysis failed" };
         } catch (e) {
@@ -1243,8 +1258,11 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
         "analyze_data. You pass ONLY the argument — headline, stat tiles, chart titles, the quotes " +
         "you chose, ranked recommendations, caveats. The numbers, charts and data table are " +
         "generated from the measured findings, so do NOT write any HTML and do NOT restate counts " +
-        "you have not seen in analyze_data's output. Every figure you quote must exist there.",
+        "you have not seen in analyze_data's output. Every figure you quote must exist there. " +
+        "Call again with a revised narrative to update the same report.",
       inputSchema: z.object({
+        attachment_id: z.string().optional()
+          .describe("optional storage id; must be the same file analyze_data measured"),
         narrative: z.object({
           title: z.string().describe("the report headline"),
           subtitle: z.string().optional().describe("n, sources, scrape date"),
@@ -1277,17 +1295,30 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
         cohorts: z.record(z.string(), z.array(z.string())).optional(),
       }),
       execute: async (input) => {
-        if (!attachmentId) return { ok: false, error: "no attached file to report on" };
+        const id = resolveAttachment(input.attachment_id);
+        if (!id) return { ok: false, error: "no attached file to report on" };
         try {
           const d = await backendJson(cookie, "/api/insights/report", {
             method: "POST",
             body: {
-              attachment_id: attachmentId, narrative: input.narrative,
+              attachment_id: id, narrative: input.narrative,
               themes: input.themes, cohorts: input.cohorts,
-              title: input.narrative?.title || "", draft_id: draftId2 || "",
+              title: input.narrative?.title || "",
+              // Revisions of THIS report — never share render_html's draft id, or a data report
+              // and an invented page would overwrite each other's artifact.
+              draft_id: reportDraftId || "",
             },
           });
-          return d?.ok ? d : { ok: false, error: d?.error || "could not build the report" };
+          if (!d?.ok) {
+            return { ok: false, error: d?.error || "could not build the report" };
+          }
+          // Same flat shape as render_html — HtmlArtifactBody / auto-open read `artifact_id`.
+          return {
+            ok: true,
+            artifact_id: d.artifact_id || d.artifact?.id,
+            title: d.title || d.artifact?.title || input.narrative?.title,
+            bytes: d.bytes ?? d.artifact?.bytes,
+          };
         } catch (e) {
           return { ok: false, error: `could not build the report (${String((e as Error)?.message).slice(0, 160)})` };
         }
@@ -1338,7 +1369,7 @@ function makeTools(cookie: string, sink: SourceHit[], draftId = "", draftId2 = "
         // The page is stored EXACTLY as written, plus one safety net: an uncaught error must not
         // leave a blank document with no clue why (see withErrorReporter). Nothing is spliced in.
         const html = withErrorReporter(input.html);
-        const body = { title: input.title, html, draft_id: draftId2 || "" };
+        const body = { title: input.title, html, draft_id: htmlDraftId || "" };
         /* ⚠️ RETRY THE TRANSPORT, NEVER THE VERDICT. This one call carries the turn's most expensive
            output — 2-4 minutes of generated document — and it had no retry at all, so a single
            blip (measured 20.3s against a booting backend, 81% of BACKEND_TIMEOUT_MS) discarded all
@@ -2466,6 +2497,7 @@ async function runTurn(req: Request): Promise<Response> {
         // lets the insight pipeline read the ORIGINAL stored file rather than the 120k-capped copy
         // the model was shown (see lastAttachmentId)
         lastAttachmentId(messages),
+        lastToolCallId(messages, "build_report"),
       ),
     ),
     stopWhen: stepCountIs(MAX_STEPS),

@@ -295,7 +295,10 @@ function useGeneratedDocs(active: boolean): ThreadFile[] {
             generated: { kind: "page", draftId: p.toolCallId, title,
                          icon: p.result.icon || "", markdown: String(p.result.markdown) },
           });
-        } else if (p.toolName === "render_html" && p.result.artifact_id) {
+        } else if (
+          (p.toolName === "render_html" || p.toolName === "build_report") &&
+          p.result.artifact_id
+        ) {
           seen.add(p.toolCallId);
           out.push({
             id: `gen:${p.toolCallId}`, name: `${title}.html`, ext: "html", mime: "text/html",

@@ -388,16 +388,34 @@ def g15_insight_pipeline(src: str) -> None:
        and re.search(r"function lastAttachmentId\(", src) is not None)
     ok("and refuse rather than guess when there is none",
        src.count('"no attached file') >= 2)
+    ok("build_report keeps its own draft id (not render_html's)",
+       'lastToolCallId(messages, "build_report")' in src
+       and "reportDraftId" in src)
+    ok("build_report returns flat artifact_id for the preview card",
+       re.search(r"build_report: tool\(\{[\s\S]*?artifact_id:\s*d\.artifact_id", src) is not None)
 
     # ── the model cannot hand-type a statistic ───────────────────────────────────────────────────
     m = re.search(r"build_report: tool\(\{[\s\S]*?\n    \}\),", src)
     ok("build_report tool block found", m is not None)
     if m:
         blk = m.group(0)
-        ok("it takes a narrative, not markup", "narrative: z.object(" in blk and "html" not in blk)
+        # Narrative schema — no `html:` input field (description may still say "do NOT write HTML").
+        ok("it takes a narrative, not markup",
+           "narrative: z.object(" in blk and not re.search(r"\bhtml:\s*z\.", blk))
         ok("it forbids restating unmeasured counts", "have not seen in analyze_data" in blk)
         ok("it ranks by damage per effort, not theme size", "damage per unit of effort" in blk.lower()
            or "DAMAGE PER UNIT OF EFFORT" in blk)
+
+    # Frontend must treat build_report like render_html for preview / grouping / investigation attach.
+    draft = read(os.path.join(ROOT, "frontend", "components", "assistant-ui", "page-draft-card.tsx"))
+    ok("PageDraftFooter opens build_report as an HTML artifact",
+       'toolName === "build_report"' in draft or 'p.toolName === "build_report"' in draft)
+    base = read(os.path.join(ROOT, "frontend", "components", "examples", "base.tsx"))
+    ok("build_report is ungrouped so the card is not buried",
+       re.search(r'name === "build_report"', base) is not None
+       or "build_report" in base)
+    ok("build_report is registered in the tool UI",
+       'toolName: "build_report"' in base)
 
     # ── render_html must DECLINE data, or the model will quietly go back to writing dashboards ───
     r = re.search(r"render_html: tool\(\{[\s\S]*?\n    \}\),", src)
@@ -456,7 +474,7 @@ def g13_generating_indicator() -> None:
     src = strip_comments(read(p))
 
     ok("the document-tool registry exists", re.search(r"GENERATING[^=]*=\s*\{", src) is not None)
-    for tool in ("render_html", "draft_page"):
+    for tool in ("render_html", "draft_page", "build_report"):
         ok(f"{tool} is registered as a document tool", re.search(rf"\b{tool}:\s*\{{\s*verb", src) is not None)
 
     # ORDERING. `last` needs a tool part carrying a toolCallId; the "is it working" answer must not
