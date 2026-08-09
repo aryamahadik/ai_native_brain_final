@@ -42,10 +42,23 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 from mistralai import Mistral
 
-load_dotenv(Path(__file__).parent / ".env")
+
+def _load_dotenv_fill_blanks(path: Path) -> None:
+    """Empty inherited env vars block dotenv (override=False treats '' as set). Fill blanks
+    from .env so investigation/agent subprocesses don't inherit Authorization: Bearer ."""
+    load_dotenv(path, override=False)
+    for k, v in (dotenv_values(path) or {}).items():
+        if v is None:
+            continue
+        cur = os.environ.get(k)
+        if cur is None or not str(cur).strip():
+            os.environ[k] = v
+
+
+_load_dotenv_fill_blanks(Path(__file__).parent / ".env")
 
 # Per-process secret for the agent's LOOPBACK self-calls (agentloop tools -> local /api endpoints). The auth
 # middleware added a 401 gate on /api/*, which was silently blocking the in-process web-scrape self-calls
@@ -24027,6 +24040,13 @@ def _webscrape_register_storage(job=None):
                   # durability argument as `llm` above, same single sidecar read, metadata only.
                   "exhaust": _scrape_exhaust_receipt(job),
                   "dedup": _scrape_dedup_receipt(job),
+                  # `compliance` = what robots.txt refused, and `pagination_faults` = how often
+                  # the next-page reader went blind. Both belong on the STORED row for the same
+                  # durability reason as `exhaust`: they are the two receipts that explain a low
+                  # page count, and a reader coming back to a finished scrape otherwise cannot
+                  # tell a refused domain or a faulted reader from a genuinely single-page site.
+                  "compliance": _scrape_compliance_receipt(job),
+                  "pagination_faults": _scrape_pagination_faults(job),
                   # `extract` = what the EXTRACTION step lost: model responses that hit the output
                   # ceiling, what was salvaged from them, and the clamps that cut silently. Stored
                   # on the row for the same durability reason as the two above — a reader coming
@@ -25778,7 +25798,8 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
         # not-owner branch above — so every consumer must optional-chain it, exactly like kg_ingest.
         return {"ok": True, "status": _job["status"], "query": _job["query"],
                 "scrape_id": _job["id"], "error": _job["error"], "logs": logs,
-                "max_pages": _job.get("max_pages"), "intensity": _job.get("intensity"),
+                "max_pages": _scrape_pages_per_site(_job, _job.get("max_pages")),
+                "intensity": _job.get("intensity"),
                 "thread_id": _job.get("thread_id") or None,
                 "kg_ingest": kg_ingest, "llm": _scrape_llm_ledger(_job),
                 # `clearance` = how the run FETCHED (cheap tier vs browser), from the SAME sidecar
@@ -25793,6 +25814,12 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
                 # reached the run file, so the item count above is understood as post-dedup rather
                 # than as everything collected. Same read, same optionality.
                 "dedup": _scrape_dedup_receipt(_job),
+                # The two receipts that explain a LOW PAGE COUNT, out of the same sidecar read:
+                # what robots.txt refused, and how often the next-page reader faulted. Without
+                # them "1 page" from a refused domain and "1 page" from a single-page site are
+                # byte-identical on screen.
+                "compliance": _scrape_compliance_receipt(_job),
+                "pagination_faults": _scrape_pagination_faults(_job),
                 # `extract` = the THIRD way an item count can be smaller than what the page held:
                 # the model ran out of output budget mid-list and the tail was never written. Also
                 # carries `capped`, and is ABSENT rather than zeroed when it cannot say.
@@ -25811,7 +25838,8 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
     # modes, so one file-based reader covers both and there is no second code path to keep in step.
     return {"ok": True, "status": _cur["status"], "query": _cur["query"],
             "scrape_id": _cur["id"], "error": _cur["error"], "logs": aws.get_logs(500),
-            "max_pages": _cur.get("max_pages"), "intensity": _cur.get("intensity"),
+            "max_pages": _scrape_pages_per_site(_cur, _cur.get("max_pages")),
+            "intensity": _cur.get("intensity"),
             "thread_id": _cur.get("thread_id") or None,
             "kg_ingest": kg_ingest, "llm": _scrape_llm_ledger(_cur),
             # Same file-based reader in BOTH modes on purpose. In-process the server DOES hold the
@@ -25825,6 +25853,9 @@ def webscrape_status(request: Request, scrape_id: str | None = None, thread_id: 
             "exhaust": _scrape_exhaust_receipt(_cur),
             # Same single sidecar read again for the dedup receipt — see the note above.
             "dedup": _scrape_dedup_receipt(_cur),
+            # Same single sidecar read again — see the note in the detached branch above.
+            "compliance": _scrape_compliance_receipt(_cur),
+            "pagination_faults": _scrape_pagination_faults(_cur),
             # And the extraction receipt, from that same read — see the note in the branch above.
             "extract": _scrape_extract_receipt(_cur),
             # Same workspace-level quota block as the detached branch — see the note there.
@@ -25940,7 +25971,8 @@ def webscrape_result(request: Request, scrape_id: str | None = None, thread_id: 
                     "items": items, "query": _job.get("query") or "", "run_count": 1,
                     "runs": [{"id": _job.get("id") or wanted or "", "query": _job.get("query") or "",
                               "item_count": len(items)}],
-                    "max_pages": _job.get("max_pages"), "intensity": _job.get("intensity"),
+                    "max_pages": _scrape_pages_per_site(_job, _job.get("max_pages")),
+                    "intensity": _job.get("intensity"),
                     "kg_ingest": kg_ingest}
         # See the matching status guard above: a persisted receipt cannot prove the requested
         # thread, so only an id-only historical panel may use this fallback.
@@ -26096,7 +26128,14 @@ def _scrape_sidecar_read(job=None):
     # run that genuinely had nothing to report. Adding a receipt means adding it BOTH here and in
     # its own reader; `dedup` was written by `save_tracker` for a whole phase while this tuple did
     # not name it, which is exactly how it stayed invisible.
-    for k in ("llm", "clearance", "exhaust", "dedup", "extract"):
+    # `compliance` and `pagination_faults` are the two newest members, and `compliance` is the
+    # cautionary case this warning was written for: `save_tracker` has been writing it since N1, its
+    # own comment says "a refusal that is only ever logged is a refusal we cannot show" — and it was
+    # not named here, so it was written to disk and dropped on this line for the whole phase. That is
+    # what made a robots-refused domain (trustpilot.com: `User-agent: * / Disallow: /`, MEASURED)
+    # appear in the sources list with no page count and no reason, reading as a broken scraper.
+    for k in ("llm", "clearance", "exhaust", "dedup", "extract",
+              "compliance", "pagination_faults"):
         v = doc.get(k)
         # A run predating this receipt has no such key at all — not an error.
         val[k] = v if isinstance(v, dict) else None
@@ -26132,6 +26171,99 @@ def _nonneg_int(v):
     except (TypeError, ValueError, OverflowError):
         return None
     return n if n >= 0 else None
+
+
+def _scrape_compliance_receipt(job=None):
+    """What robots.txt told this run NOT to fetch. None, or a validated receipt. NEVER raises.
+
+    Shape (`ai_web_scraper.compliance_ledger`): `{"robots_refused": int, "robots_domains": int}` —
+    URLs refused, and how many distinct hosts asked. Counts only; `record_robots_refusal` deliberately
+    keeps the host list out of the ledger, so this reader must not invent one either.
+
+    ⚠️ THIS IS THE RECEIPT THAT EXPLAINS A "0 PAGES" SOURCE, AND IT WAS UNREADABLE FOR A WHOLE PHASE.
+    `save_tracker` has written it since N1 and its own comment argues the case — "a refusal that is
+    only ever logged is a refusal we cannot show" — but `compliance` was missing from
+    `_scrape_sidecar_read`'s allowlist, so it was written to disk and dropped one function away from
+    the surface that needed it. MEASURED consequence: trustpilot.com and reddit.com both serve
+    `User-agent: * / Disallow: /`, so a WHOOP scrape refused 3 of its 22 domains outright, listed them
+    in the panel with no page count and no reason, and reported the run complete. The user read that
+    as a broken scraper and was right to: nothing on screen distinguished "we were asked not to crawl
+    this" from "our pagination is broken".
+
+    VALIDATION: absent/garbage → None (never a fabricated zero). A genuine zero — every domain
+    crawlable — IS returned, because "nothing was refused" is a real and useful answer here; that is
+    the difference between this receipt and `clearance`, which needs pages>0 before it can claim
+    anything about HOW they were fetched.
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("compliance")
+    if not isinstance(raw, dict):
+        return None
+    refused = _nonneg_int(raw.get("robots_refused"))
+    domains = _nonneg_int(raw.get("robots_domains"))
+    if refused is None or domains is None:
+        return None
+    return {"robots_refused": refused, "robots_domains": domains}
+
+
+def _scrape_pagination_faults(job=None):
+    """How often the deterministic next-page reader FAULTED. None, or a validated receipt.
+
+    Shape (`ai_web_scraper.pagination_faults`): `{"count": int, "urls": [str], "kinds": {name: int}}`.
+
+    ⚠️ UNLIKE EVERY OTHER RECEIPT HERE, A NON-ZERO VALUE ONLY EVER MEANS "WE HAVE A BUG". The reader
+    calls its helpers inside a blanket `except Exception: pass` whose fall-through verdict is
+    `type: none` — "this page has no next page" — so the crawl stops that domain at page 1 and the run
+    reports complete. That is a real failure wearing the one plausible result nobody re-checks, and it
+    is indistinguishable from a genuinely single-page site unless it is counted. It has already fired
+    twice for a trivial cause (a helper the reader calls not being in scope).
+
+    A zero IS returned, deliberately: "the reader ran clean on every page" is the answer that makes a
+    low page count trustworthy, and suppressing it would leave the good case looking like the missing
+    case (C10).
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("pagination_faults")
+    if not isinstance(raw, dict):
+        return None
+    count = _nonneg_int(raw.get("count"))
+    if count is None:
+        return None
+    out = {"count": count}
+    kinds = raw.get("kinds")
+    if isinstance(kinds, dict):
+        clean = {str(k)[:60]: _nonneg_int(v) for k, v in list(kinds.items())[:12]}
+        clean = {k: v for k, v in clean.items() if v is not None}
+        if clean:
+            out["kinds"] = clean
+    urls = raw.get("urls")
+    if isinstance(urls, list):
+        out["urls"] = [str(u)[:300] for u in urls[:20] if isinstance(u, str)]
+    return out
+
+
+def _scrape_pages_per_site(job=None, fallback=None):
+    """The pages-per-site setting the RUN ITSELF enforced, else whatever the caller still holds.
+
+    ⚠️ THE SIDECAR IS THE AUTHORITY HERE, AND THE JOB DICT IS NOT. The panel's "N pages/site" badge
+    read `max_pages` off the in-memory job dict, which loses the value three different ways: the
+    `_WEBSCRAPE` initialiser has no such key, `_webscrape_restore` copies `if k in d` so a state file
+    written before the key existed drops it (CONFIRMED on the live
+    `~/.cache/atmos_kg/webscrape_state.json`, which has neither `max_pages` nor `intensity`), and an
+    aged-out run answers from a registry row that never carried it. `save_tracker` now writes
+    `pages_per_site` — the crawl's own effective `page_limit`, or "all" when unbounded — so the badge
+    can state what actually ran instead of what happened to survive.
+
+    A non-positive number is treated as UNKNOWN rather than rendered. "0 pages/site" is not a setting
+    the product can produce (`_scrape_max_pages` clamps to >= 1) and it reads as a claim that no pages
+    were permitted, which is the one thing it cannot mean.
+    """
+    raw = (_scrape_sidecar_read(job) or {}).get("pages_per_site")
+    if isinstance(raw, str) and raw.strip().lower() in ("all", "unlimited", "infinite"):
+        return "all"
+    n = _nonneg_int(raw)
+    if n:                      # truthy: rejects 0 as well as None
+        return n
+    n = _nonneg_int(fallback)
+    return n or None
 
 
 def _scrape_clearance_receipt(job=None):

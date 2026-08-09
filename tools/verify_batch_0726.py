@@ -112,8 +112,15 @@ check("G1 no upstream fetches a caller-supplied host (measured: the 2 fixed prov
       f"{len(_provider_hosts)} constant-host providers")
 
 sp = read("frontend/components/assistant-ui/side-panel.tsx")
+# ⚠️ MATCHED BY MEANING, NOT BY A CONTIGUOUS LITERAL. This asserted the exact string
+# `result?.pages`, and the panel later scoped that read to the run it is showing
+# (`scopedResult?.pages`) — a STRICTLY BETTER behaviour that turned this check permanently red on
+# pristine HEAD. A gate nobody believes is a gate nobody reads, and the fix is not to re-pin the new
+# spelling: the invariant is "the host list is derived from the run's PAGES", so match that.
 check("G1 the live scrape panel lists the REAL sites (deduped by domain, with page counts)",
-      "liveHosts" in sp and "result?.pages" in sp and "Favicon domain={h}" in sp)
+      bool(re.search(r"\bliveHosts\b", sp))
+      and bool(re.search(r"[A-Za-z_]*[Rr]esult\?\.pages", sp))
+      and "Favicon domain={h}" in sp)
 
 
 # ══════════════════════════════════════════════════════════════════════════════
@@ -149,9 +156,25 @@ check("G3 the scraper SCRIPT + cwd still resolve to the repo",
 # `_AGENT_TURN` is only the fallback. (This check previously asserted the sniffing form.)
 check("G3 the job records the conversation that owns it",
       srv.count('"thread_id": _tid,') >= 2)
+# ⚠️ THE CODE GOT STRICTER THAN THIS CHECK. It pinned the transitional form, in which `_AGENT_TURN`
+# was still a FALLBACK; the handler now reads the caller's `thread_id` and nothing else, with a
+# comment saying why ("do not borrow the last agent turn's global snapshot"). Asserting the old form
+# meant a red check for an improvement, so the invariant is asserted instead: the id comes from the
+# request, and the process-global snapshot is NOT consulted on this line.
+_tid_line = next((l for l in srv.splitlines()
+                  if re.match(r'\s*_tid = \(getattr\(req, "thread_id"', l)), "")
 check("G3 …taken from what the caller SENT, not sniffed from the last agent turn",
-      '_tid = (getattr(req, "thread_id", "") or "").strip() or _AGENT_TURN.get("thread_id")' in srv)
-check("G3 the owner survives a server restart", '"workspace", "thread_id", "kg_sync"' in srv)
+      bool(_tid_line) and "_AGENT_TURN" not in _tid_line,
+      _tid_line.strip() or "no `_tid = getattr(req, \"thread_id\"…)` line found")
+# ⚠️ A CONTIGUOUS-LITERAL MATCH ON A LIST THAT LEGITIMATELY GROWS. `max_pages` and `intensity` were
+# added between `thread_id` and `kg_sync` — a real fix, since without them a restored run loses the
+# config its panel badge renders — and that broke this check. Membership is the invariant; adjacency
+# never was. Asserted per key, so a future addition cannot turn a correct file red again.
+_persist = [l for l in srv.splitlines() if '"workspace", "thread_id"' in l]
+check("G3 the owner survives a server restart",
+      bool(_persist) and all(all(f'"{k}"' in l for k in ("workspace", "thread_id", "kg_sync"))
+                             for l in _persist),
+      f"{len(_persist)} keep-list line(s)")
 check("G3 only the OWNING thread is handed web_scrape_stop",
       '"web_scrape_status", "external_scrape_search"]' in srv
       and 'names.append("web_scrape_stop")' in srv)

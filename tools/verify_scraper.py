@@ -1702,14 +1702,33 @@ _P2_PATH = ("structured_items", "_jsonld_nodes", "_txt", "_sentiment_from_rating
 # a helper missing from this set does not raise — it silently returns "no next page", and every G16
 # check then fails as though the reader had gone timid. That is a gate defect wearing a product
 # defect's clothes, and it is the same shape G16 exists to catch.
-_P2, _p2_missing = lift_funcs(
+# ⚠️ AND SO IT ROTTED A THIRD TIME — WHICH IS WHY THIS NOW USES `lift_closure`, NOT `lift_funcs`.
+# `lift_closure` was written in this very file after the hand-kept list rotted twice in one day, and
+# then `_P2` was left on the hand-kept path anyway. The next helper landed exactly as predicted:
+# `_structured_pagination` grew `_anchor_next_labels`, this set did not, and the gate CRASHED at G16
+# — no tally, no named check, exit 1 — while `ai_web_scraper` itself was measurably correct. Worse,
+# the crash was in the pagination reader's own `except` handler, so the failure arrived as a
+# NameError while handling a NameError. The dependency set is now COMPUTED to a fixed point, so a new
+# helper in the file under test is picked up automatically. `roots` is still the real claim this gate
+# makes about ai_web_scraper.py; only what they transitively need is inferred.
+_P2, _p2_missing, _p2_closure = lift_closure(
     set(_P2_PATH) | {"_sanitize_item", "_same_site", "_pagination_shape_ok", "_mask_digits",
                      "_is_next_label", "_norm_url"},
-    {"json": json, "re": re, "os": os, "urlparse": urlparse, "urljoin": urljoin},
-    consts={"_JSONLD_ITEM_TYPES", "_VALID_SENTIMENTS", "SCRAPER_MAX_ITEM_TEXT_LEN",
-            "SCRAPER_STRUCTURED_MIN_ITEMS", "_SCHEMA_PARENT", "_SCHEMA_FURNITURE",
-            "_SCHEMA_MAX_HOPS", "_UNRESOLVED_TYPES", "_UNRESOLVED_CAP",
-            "_NEXT_TOKENS", "_NEXT_GLYPHS", "_NEXT_FILLER", "_PAGE_PATH_WORDS"})
+    {"json": json, "re": re, "os": os, "urlparse": urlparse, "urljoin": urljoin,
+     # `_structured_pagination`'s numbered-paginator and shape-C readers need these two; they are
+     # stdlib, so the closure cannot supply them from the module under test.
+     "parse_qs": __import__("urllib.parse", fromlist=["parse_qs"]).parse_qs,
+     # The computed closure reaches further than the hand-kept set did, so it now pulls in
+     # module-level state that needs stdlib the old set never touched (`_LLM_LOCK =
+     # threading.Lock()`). Supplying the MODULE is right: the closure must execute the scraper's own
+     # definitions, not a gate's re-declaration of them.
+     "threading": __import__("threading"), "time": __import__("time"),
+     "log": type("L", (), {"info": lambda *a, **k: None, "warning": lambda *a, **k: None,
+                           "error": lambda *a, **k: None})()},
+    also={"_JSONLD_ITEM_TYPES", "_VALID_SENTIMENTS", "SCRAPER_MAX_ITEM_TEXT_LEN",
+          "SCRAPER_STRUCTURED_MIN_ITEMS", "_SCHEMA_PARENT", "_SCHEMA_FURNITURE",
+          "_SCHEMA_MAX_HOPS", "_UNRESOLVED_TYPES", "_UNRESOLVED_CAP",
+          "_NEXT_TOKENS", "_NEXT_GLYPHS", "_NEXT_FILLER", "_PAGE_PATH_WORDS"})
 
 
 # ══════════════════════════════════════════════════════════════════════════════════════════════════
@@ -6282,7 +6301,12 @@ _GRND_NAMES = ["_ground_tokens", "_ground_supported_dates", "page_grounding", "g
                # raises TypeError, and the exception handler eats it — so the D6/D10 override read
                # as "declined on the evidence" when it had never run. Declaring the NAME in the exec
                # namespace was not enough; it has to resolve to the real function.
-               "settle_pagination"]
+               "settle_pagination",
+               # THE HUB-SEED READER, for exactly the same reason as `settle_pagination` above: the
+               # attribution block calls it inside a bare `except Exception: pass`, so a name that
+               # does not resolve here becomes a swallowed TypeError and the drill-down silently
+               # never runs under exec while reading as though the page offered no list link.
+               "_drilldown_href", "_safe_items"]
 # The KNOBS under test. Not needed to make the closure resolve (every one of them is already
 # reachable from a root), but named on purpose: a knob that vanished from the file would otherwise
 # be reported as "the closure got smaller" rather than as the deleted rule it is, and G44/G45 read
@@ -6320,7 +6344,14 @@ from datetime import datetime as _grnd_datetime                             # no
 _grnd_ns, _grnd_missing, _grnd_closure = lift_closure(
     _GRND_NAMES,
     {"re": re, "os": os, "json": json, "log": _GRND_LOG, "datetime": _grnd_datetime,
-     "BeautifulSoup": _BS},
+     "BeautifulSoup": _BS,
+     # Adding the hub-seed reader to `_GRND_NAMES` widened this closure into module-level state that
+     # needs stdlib the old set never reached (`_LLM_LOCK = threading.Lock()`), plus the two stdlib
+     # names the numbered-paginator and shape-C readers use. Supplying the MODULES is right: the
+     # closure must execute the scraper's own definitions rather than a gate re-declaration of them.
+     "threading": __import__("threading"), "time": __import__("time"),
+     "urlparse": urlparse, "urljoin": urljoin,
+     "parse_qs": __import__("urllib.parse", fromlist=["parse_qs"]).parse_qs},
     also=_GRND_KNOBS)
 
 
@@ -6685,7 +6716,11 @@ else:
                 # here sits inside a bare `except Exception`, so a missing lift becomes a swallowed
                 # TypeError and the check above it passes vacuously. Fail loudly instead: an
                 # unresolvable name is a defect in this gate and must say so.
-                "settle_pagination": _grnd_required("settle_pagination")}
+                "settle_pagination": _grnd_required("settle_pagination"),
+                # Same contract as `settle_pagination`: required, so a missing lift is a NAMED check
+                # rather than a vacuous pass.
+                "_drilldown_href": _grnd_required("_drilldown_href"),
+                "_safe_items": _grnd_required("_safe_items")}
 
     # ⚠️ BUILDING THE NAMESPACE MUST NOT BE ABLE TO KILL THIS MODULE, and my own first version of
     # this fix could: `_grnd_required` raises, it is called while the dict is built, and that call

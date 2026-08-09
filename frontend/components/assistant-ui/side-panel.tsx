@@ -161,6 +161,16 @@ type ScrapeDedup = {
   /** where the drops happened; server-side capped, allowlisted and sorted */
   by_domain?: Record<string, number> | null;
 };
+/* What robots.txt told the run NOT to fetch. Counts only — `record_robots_refusal` deliberately
+   keeps host names out of the ledger that leaves the scraper process, so this type cannot name
+   them either. A genuine zero IS meaningful here ("every source was crawlable") and is rendered;
+   absent means the run predates the receipt. See `_scrape_compliance_receipt`. */
+type ScrapeCompliance = { robots_refused?: number; robots_domains?: number };
+/* How often the deterministic next-page reader RAISED. Unlike every other receipt in this file a
+   non-zero value only ever means "we have a bug": the reader's blanket `except` falls through to
+   "this page has no next page", so the crawl stops that domain at page 1 and the run reports
+   complete. See `_scrape_pagination_faults`. */
+type ScrapePaginationFaults = { count?: number; kinds?: Record<string, number>; urls?: string[] };
 type ScrapeStatus = {
   ok?: boolean;
   status?: string;
@@ -183,6 +193,8 @@ type ScrapeStatus = {
   clearance?: ScrapeClearance | null;
   exhaust?: ScrapeExhaust | null;
   dedup?: ScrapeDedup | null;
+  compliance?: ScrapeCompliance | null;
+  pagination_faults?: ScrapePaginationFaults | null;
   /** THE CALLER'S workspace allowance — NOT a receipt for this run, which is why it is resolved
    *  from the request rather than from the job. Null when quotas are off or the caller cannot be
    *  attributed. ⚠️ It carries `degraded`; see `summariseQuota`, which refuses to print a number
@@ -214,6 +226,8 @@ type ScrapeResult = {
    *  prompt-driven run each item carries the user's own requested payload in `fields`. */
   items?: ScrapeItem[];
   extract_schema?: unknown;
+  compliance?: ScrapeCompliance | null;
+  pagination_faults?: ScrapePaginationFaults | null;
 };
 /* One fetched page. `data` is the extractor's own output for it, VERBATIM: the scraper appends
    `{url, index, parent_url, data: result_json}` (ai_web_scraper.py:2614-2619, and its
@@ -253,7 +267,17 @@ function scrapeConfigLabel(status: ScrapeStatus | null, result: ScrapeResult | n
   const depth = intensity === "low" ? "Quick" : intensity === "med" || intensity === "medium"
     ? "Standard" : intensity === "high" ? "Deep" : "";
   const parts: string[] = [];
-  if (pages !== undefined && pages !== null && pages !== "") {
+  // ⚠️ A NON-POSITIVE VALUE IS "UNKNOWN", NEVER A SETTING. `_scrape_max_pages` clamps to >= 1, so
+  // "0 pages/site" is not a configuration the product can produce — yet it is what this badge
+  // rendered, and it reads as a claim that no pages were permitted, which is the one thing it cannot
+  // mean. The server now resolves this from the run's own sidecar (`_scrape_pages_per_site`); this
+  // guard is the second line of defence, so a stale or restored payload shows no badge rather than a
+  // false one. `"all"` is a real, valid setting and passes through.
+  const asNum = typeof pages === "number" ? pages : Number.parseInt(String(pages ?? ""), 10);
+  const usable = typeof pages === "string" && !/^\d+$/.test(pages.trim())
+    ? pages.trim().length > 0
+    : Number.isFinite(asNum) && asNum > 0;
+  if (pages !== undefined && pages !== null && pages !== "" && usable) {
     parts.push(`${String(pages)} page${String(pages) === "1" ? "" : "s"}/site`);
   }
   if (depth) parts.push(depth);
@@ -572,6 +596,115 @@ export function summariseClearance(c?: ScrapeClearance | null) {
     pctText: pct > 0 && pct < 1 ? "<1%" : `${Math.round(pct)}%`,
     sub: sub.join(" · "),
   };
+}
+
+/* ── WHY THE PAGE COUNT IS WHAT IT IS ─────────────────────────────────────────────────────────────
+   Every other receipt in this file explains what the run COLLECTED. This one explains what it did
+   NOT, and it exists because "I chose 10 pages per site and got one page from a site with twenty"
+   was unanswerable from this panel. Three genuinely different causes produced identical-looking
+   output, and the panel showed a bare domain with no badge for all three:
+
+     · the publisher DISALLOWS us — measured on trustpilot.com and reddit.com, both serving
+       `User-agent: * / Disallow: /`, i.e. 3 of one run's 22 domains could never be fetched at all.
+       Compliance, not a failure, and the reader is owed the distinction.
+     · the next-page READER FAULTED — its blanket `except` returns "this page has no next page", so
+       the crawl stops at page 1 and reports complete. A bug wearing a plausible verdict.
+     · the page was fetched and yielded NOTHING — which used to be erased from the run file
+       entirely, taking 20 of 31 pages with it and leaving a 100%-clean-looking crawl.
+
+   Renders nothing when there is nothing to say, so a healthy run is byte-identical to before.
+   ⚠️ It deliberately does NOT show "0 refused / 0 faults" on an otherwise clean run: a card that
+   appears on every run to say nothing happened is noise, and noise is what stops the real one being
+   read. When the card is already up for one reason, a clean reading on another IS shown — that is
+   the reading that makes a low page count trustworthy rather than suspicious. */
+export function summariseReach(
+  compliance?: ScrapeCompliance | null,
+  faults?: ScrapePaginationFaults | null,
+  pages?: ScrapePage[] | null,
+) {
+  const refused = num(compliance?.robots_refused);
+  const refusedSites = num(compliance?.robots_domains);
+  const faulted = num(faults?.count);
+  // An empty page is EVIDENCE and is now preserved in the run file, so it can finally be counted.
+  // `_empty_reason` separates "the user's own exclusions removed these" from "the extractor found
+  // nothing" — two facts a single "empty" count would merge into an accusation.
+  let emptyExtract = 0;
+  let emptyExcluded = 0;
+  for (const p of pages ?? []) {
+    const d = p?.data as Record<string, unknown> | null | undefined;
+    if (!d || typeof d !== "object") continue;
+    const items = Array.isArray((d as { items?: unknown }).items)
+      ? ((d as { items: unknown[] }).items)
+      : null;
+    if (items === null || items.length > 0) continue;
+    if ((d as { _empty_reason?: unknown })._empty_reason === "excluded_by_user_exclusions") emptyExcluded += 1;
+    else emptyExtract += 1;
+  }
+  if (refused <= 0 && faulted <= 0 && emptyExtract <= 0 && emptyExcluded <= 0) return null;
+
+  const pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const lines: { key: string; text: string; tone: "info" | "warn" }[] = [];
+  if (refused > 0) {
+    lines.push({
+      key: "robots",
+      tone: "info",
+      text: `${pl(refused, "URL", "URLs")}${refusedSites > 0 ? ` across ${pl(refusedSites, "site", "sites")}` : ""}`
+        + " excluded by robots.txt — those publishers disallow our crawler. Compliance, not a failure;"
+        + " they were skipped before they could use up a page budget.",
+    });
+  }
+  if (faulted > 0) {
+    lines.push({
+      key: "faults",
+      tone: "warn",
+      text: `the next-page reader faulted on ${pl(faulted, "page", "pages")} — those sites may hold`
+        + " more pages than were fetched. This is a bug on our side, not a property of the site.",
+    });
+  } else if (lines.length > 0) {
+    lines.push({
+      key: "faults-clean",
+      tone: "info",
+      text: "the next-page reader ran clean on every page, so the pages-per-site counts above are"
+        + " what the sites actually offered.",
+    });
+  }
+  if (emptyExtract > 0) {
+    lines.push({
+      key: "empty",
+      tone: "warn",
+      text: `${pl(emptyExtract, "page", "pages")} fetched but yielded no items — the page was`
+        + " reached and read, and nothing extractable was found on it.",
+    });
+  }
+  if (emptyExcluded > 0) {
+    lines.push({
+      key: "excluded",
+      tone: "info",
+      text: `${pl(emptyExcluded, "page", "pages")} emptied by your own exclusion terms.`,
+    });
+  }
+  return { head: "Why the page count is what it is", lines };
+}
+
+function CrawlReach({
+  compliance, faults, pages,
+}: {
+  compliance?: ScrapeCompliance | null;
+  faults?: ScrapePaginationFaults | null;
+  pages?: ScrapePage[] | null;
+}) {
+  const s = useMemo(() => summariseReach(compliance, faults, pages), [compliance, faults, pages]);
+  if (!s) return null;
+  return (
+    <div className="aui-panel-extract aui-panel-tier">
+      <div className="aui-panel-extract-top">
+        <span className="aui-panel-extract-head">{s.head}</span>
+      </div>
+      {s.lines.map((l) => (
+        <div key={l.key} className="aui-panel-extract-sub" data-tone={l.tone}>{l.text}</div>
+      ))}
+    </div>
+  );
 }
 
 function ClearanceSplit({ clearance }: { clearance?: ScrapeClearance | null }) {
@@ -895,6 +1028,11 @@ function ScrapeBody() {
   const [exhaust, setExhaust] = useState<ScrapeExhaust | null>(null);
   // Sticky out of the SAME sidecar, for the SAME reason as its three siblings above.
   const [dedup, setDedup] = useState<ScrapeDedup | null>(null);
+  // Sticky out of the SAME sidecar, same reason again — and these two are the pair that explain a
+  // LOW PAGE COUNT, which is the question a reader actually arrives with when a 10-pages/site run
+  // returns one page from a site they know has twenty.
+  const [compliance, setCompliance] = useState<ScrapeCompliance | null>(null);
+  const [pagFaults, setPagFaults] = useState<ScrapePaginationFaults | null>(null);
   /* NOT out of the sidecar — this one is read from the database per poll, and it is kept only
      because the fail-closed not-owner branch omits it entirely (as it omits every other receipt),
      which would blink the line out mid-run. Every poll that HAS a reading overwrites, so a stale
@@ -922,6 +1060,8 @@ function ScrapeBody() {
     setClearance(null);
     setExhaust(null);
     setDedup(null);
+    setCompliance(null);
+    setPagFaults(null);
     // Not reset: the allowance belongs to the WORKSPACE, not to the run being watched, so it is
     // still true across a switch from one scrape's panel to another's.
     // Do not "helpfully" omit an unavailable id. The backend's backwards-compatible bare
@@ -974,6 +1114,8 @@ function ScrapeBody() {
         // Same terms again: the server drops the whole receipt rather than emit an unreadable one,
         // so its presence IS the real reading.
         if (st?.dedup) setDedup(st.dedup as ScrapeDedup);
+        if (st?.compliance) setCompliance(st.compliance as ScrapeCompliance);
+        if (st?.pagination_faults) setPagFaults(st.pagination_faults as ScrapePaginationFaults);
         // Validated here rather than trusted, exactly like the four above — `normalizeQuota`
         // returns null for any shape it cannot stand behind, so a bad payload shows nothing
         // instead of a plausible-looking allowance.
@@ -1143,6 +1285,11 @@ function ScrapeBody() {
             the run's sidecar carries the receipt, so a scrape without it is byte-identical to
             before: this block does not exist. */}
         <ClearanceSplit clearance={clearance} />
+
+        {/* …and why the page count is what it is. A FIFTH sibling, and the one a reader arrives
+            looking for when a site they know has twenty pages returned one. Renders nothing when
+            every source was crawlable, the reader never faulted and no page came back empty. */}
+        <CrawlReach compliance={compliance} faults={pagFaults} pages={scopedResult?.pages} />
 
         {/* …and what dynamic pagination pulled out of the pages once they were open. A FOURTH
             sibling, for the same reason the third is one: it is a fact about the ITEMS, not about

@@ -3,13 +3,29 @@
 import os
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 from security.db_creds import get_arcade_auth
 
 # brain/ lives one level under the project root, where .env sits.
 ROOT = Path(__file__).resolve().parent.parent
-load_dotenv(ROOT / ".env")
+
+
+def _load_dotenv_fill_blanks(path: Path) -> None:
+    """load_dotenv(override=False) leaves empty strings alone — they count as 'already set'.
+    A parent that exported KEY='' (common via brain_env / shell) therefore poisons the child:
+    .env never fills the real key → Authorization: Bearer  → httpx LocalProtocolError.
+    Fill blanks from .env after the normal non-override load."""
+    load_dotenv(path, override=False)
+    for k, v in (dotenv_values(path) or {}).items():
+        if v is None:
+            continue
+        cur = os.environ.get(k)
+        if cur is None or not str(cur).strip():
+            os.environ[k] = v
+
+
+_load_dotenv_fill_blanks(ROOT / ".env")
 
 # ── ArcadeDB ─────────────────────────────────────────────────────────────────
 # The KG build runs against the clone `atmos_kg`, leaving the live `atmos` (chat,

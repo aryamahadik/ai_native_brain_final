@@ -191,7 +191,10 @@ def stream_turn_nvidia(spec, messages, tools=None, tool_choice="auto", effort=No
     if tools and tool_choice != "none":
         body["tools"] = tools
         body["tool_choice"] = tool_choice
-    headers = {"Authorization": f"Bearer {config.NVIDIA_API_KEY}",
+    _nv_key = (config.NVIDIA_API_KEY or "").strip()
+    if not _nv_key:
+        raise RuntimeError("NVIDIA_API_KEY is empty — cannot call NVIDIA (Bearer would be illegal).")
+    headers = {"Authorization": f"Bearer {_nv_key}",
                "Content-Type": "application/json", "Accept": "text/event-stream"}
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
     with httpx.Client(timeout=timeout) as c:
@@ -237,7 +240,12 @@ def stream_turn_openrouter(spec, messages, tools=None, tool_choice="auto", effor
     if _tools_on:
         body["tools"] = tools
         body["tool_choice"] = tool_choice
-    headers = {"Authorization": f"Bearer {config.OPENROUTER_API_KEY}",
+    _or_key = (config.OPENROUTER_API_KEY or "").strip()
+    if not _or_key:
+        raise RuntimeError(
+            "OPENROUTER_API_KEY is empty — cannot call OpenRouter (Bearer would be illegal)."
+        )
+    headers = {"Authorization": f"Bearer {_or_key}",
                "Content-Type": "application/json", "Accept": "text/event-stream",
                "HTTP-Referer": "https://atmosphor.local", "X-Title": "Vernais"}
     timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
@@ -371,7 +379,10 @@ def stream_turn_mistral(spec, messages, tools=None, tool_choice="auto", effort=N
         body["tool_choice"] = tool_choice
     key, lock = _mpool().acquire()
     try:
-        headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+        _ms_key = (key or "").strip()
+        if not _ms_key:
+            raise RuntimeError("Mistral API key is empty — cannot call Mistral (Bearer would be illegal).")
+        headers = {"Authorization": f"Bearer {_ms_key}", "Content-Type": "application/json",
                    "Accept": "text/event-stream"}
         timeout = httpx.Timeout(connect=10.0, read=config.MODEL_TIMEOUT, write=15.0, pool=10.0)
         with httpx.Client(timeout=timeout) as c:

@@ -431,10 +431,115 @@ def g11_take_reading():
                   f"{type(e).__name__}: {e}")
 
 
+# ── G12 ──────────────────────────────────────────────────────────────────────────────────
+def g12_empty_bearer_abort():
+    """Empty Authorization: Bearer  must never hit httpx, and must not freeze the finish path.
+
+    Regression of the live failure: Illegal header value b'Bearer ' → loop note →
+    'Still investigating…' forever while `_auto_finish` re-hit the same empty key.
+    """
+    import ast
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+
+    # provider.headers refuses an empty key (never builds `Bearer `)
+    import brain.provider as prov
+    old = os.environ.get("DEEPINFRA_API_KEY")
+    try:
+        os.environ["DEEPINFRA_API_KEY"] = ""
+        # Force profile to re-read — headers() calls api_key() which reads env each time
+        raised = False
+        try:
+            prov.headers("deepinfra")
+        except RuntimeError as e:
+            raised = True
+            check("G12 provider.headers raises on empty key",
+                  "empty" in str(e).lower() and "Bearer " not in str(e))
+        check("G12 provider.headers raises (not silent Bearer )", raised)
+    finally:
+        if old is None:
+            os.environ.pop("DEEPINFRA_API_KEY", None)
+        else:
+            os.environ["DEEPINFRA_API_KEY"] = old
+
+    # brain_env drops empty *_API_KEY so child dotenv can fill
+    from security.subproc_env import brain_env
+    env = brain_env({"DEEPINFRA_API_KEY": "", "OPENROUTER_API_KEY": "sk-real", "FOO": "1"})
+    check("G12 brain_env drops empty API key", "DEEPINFRA_API_KEY" not in env)
+    check("G12 brain_env keeps non-empty API key", env.get("OPENROUTER_API_KEY") == "sk-real")
+
+    # controller short-circuits auth abort (no _auto_finish after empty Bearer)
+    ctrl_src = (root / "brain/read/agentic/controller.py").read_text()
+    check("G12 _is_auth_abort defined", "def _is_auth_abort(" in ctrl_src)
+    check("G12 _auth_abort_result defined", "def _auth_abort_result(" in ctrl_src)
+
+    # Scope ordering to `_run_body` — file-wide `.find("_auto_finish(")` hits the *def*
+    # earlier in the module and falsely reports abort-after-auto.
+    tree = ast.parse(ctrl_src)
+    run_body = None
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == "_run_body":
+            run_body = node
+            break
+        if isinstance(node, ast.AsyncFunctionDef) and node.name == "_run_body":
+            run_body = node
+            break
+    # Nested defs (controller helpers live at module scope; `_run_body` may be nested)
+    if run_body is None:
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == "_run_body":
+                run_body = node
+                break
+    check("G12 _run_body found for order check", run_body is not None)
+
+    abort_lineno = wait_lineno = auto_lineno = None
+    sealed = False
+    if run_body is not None:
+        for node in ast.walk(run_body):
+            if isinstance(node, ast.If):
+                test = ast.unparse(node.test) if hasattr(ast, "unparse") else ""
+                if "_is_auth_abort" in test and "loop_abort" in test:
+                    abort_lineno = node.lineno
+                    body = ast.unparse(node) if hasattr(ast, "unparse") else ""
+                    sealed = "_seal_emitter" in body
+            if isinstance(node, ast.Call):
+                fn = node.func
+                name = ""
+                if isinstance(fn, ast.Name):
+                    name = fn.id
+                elif isinstance(fn, ast.Attribute):
+                    name = fn.attr
+                if name == "_wait_for_inflight_kernel" and wait_lineno is None:
+                    wait_lineno = node.lineno
+                if name == "_auto_finish" and auto_lineno is None:
+                    auto_lineno = node.lineno
+    check("G12 auth abort precedes kernel wait",
+          abort_lineno is not None and wait_lineno is not None and abort_lineno < wait_lineno,
+          f"abort@{abort_lineno} wait@{wait_lineno}")
+    check("G12 auth abort precedes _auto_finish",
+          abort_lineno is not None and auto_lineno is not None and abort_lineno < auto_lineno,
+          f"abort@{abort_lineno} auto@{auto_lineno}")
+
+    from brain.read.agentic import controller as C
+    check("G12 detects Illegal header value",
+          C._is_auth_abort(RuntimeError("LocalProtocolError: Illegal header value b'Bearer '")))
+    check("G12 detects empty-key RuntimeError",
+          C._is_auth_abort(RuntimeError("DEEPINFRA_API_KEY is empty — cannot call DeepInfra")))
+    check("G12 ignores unrelated errors",
+          not C._is_auth_abort(RuntimeError("connection reset")))
+
+    # dotenv fill-blanks exists (empty inherited env must not poison .env)
+    cfg = (root / "brain/config.py").read_text()
+    check("G12 dotenv fill-blanks helper present",
+          "def _load_dotenv_fill_blanks" in cfg and "dotenv_values" in cfg)
+
+    check("G12 auth-abort path seals emitter", sealed)
+
+
 def main():
     for fn in (g1_budget_nesting, g2_emitter_seal, g3_inflight_kernel, g4_honest_framing,
                g5_readable_identifiers, g6_coverage_estimator, g7_tool_belt, g8_prompt_contract,
-               g9_progress_steer, g10_confidence_salvage, g11_take_reading):
+               g9_progress_steer, g10_confidence_salvage, g11_take_reading, g12_empty_bearer_abort):
         print(f"\n── {fn.__name__} " + "─" * (64 - len(fn.__name__)))
         try:
             fn()

@@ -832,6 +832,26 @@
    Tokens only, both themes. The warning uses `--aui-destructive`, which is declared in BOTH the
    light and dark blocks at the top of this file (#e5484d / #ff6369) and is the same token
    `.aui-scrape-donerow--warn` already uses, so this inherits any future retheme for free. */
+/* ── WHY THE PAGE COUNT IS WHAT IT IS (side-panel CrawlReach) ─────────────────────────────────────
+   The fifth one-line panel fact, so it WEARS `.aui-panel-extract .aui-panel-tier` and this block is
+   only the tone delta. It stacks several lines rather than one, because a low page count can have
+   more than one cause at once (a refused publisher AND a faulted reader are independent facts).
+
+   `--aui-destructive` is the SAME token `.aui-scrape-donerow--warn` and the exhaust cap warning
+   already use, and it is declared in BOTH the light and dark blocks at the top of this file, so a
+   future retheme carries this for free. ⚠️ Never invent a `--warn`/`--caution` token here: this file
+   declares no such name, and `var(--nonexistent, fallback)` silently pins the fallback in BOTH
+   themes, which is how a "styled" warning ends up unreadable in dark mode.
+
+   The `warn` tone is a COLOUR ONLY — no fill, no border. These lines sit inside an already-tinted
+   block, and a second fill would make an explanatory footnote read as an error state. */
+.auic .aui-panel-extract-sub[data-tone="warn"] {
+  color: var(--aui-destructive);
+}
+.auic .aui-panel-extract-sub + .aui-panel-extract-sub {
+  margin-top: 3px;
+}
+
 .auic .aui-panel-exhaust .aui-panel-extract-sub {
   /* The top row has no right-hand figure to sit against, so the sub tucks up under the headline
      instead of keeping the gap the bar used to occupy between them. */

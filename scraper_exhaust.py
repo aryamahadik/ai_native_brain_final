@@ -38,6 +38,7 @@ import hashlib
 import os
 import threading
 import time
+from urllib.parse import urlparse
 
 # Every budget here is nested inside the caller's. This codebase has hit the
 # "inner cap smaller than the outer budget" defect five times (CLAUDE.md §0ba/§0bb/§0bc), so the
@@ -98,7 +99,119 @@ _LEDGER: dict = _blank_ledger()
 _LEDGER_KINDS = ("load_more", "infinite_scroll", "static")
 
 
-def record_page(info: dict, endpoint: dict | None = None) -> None:
+# ── P6 × P7 HINT (per-run, in-process) ───────────────────────────────────────
+# Once a domain has a Cloudflare clearance, `scrape()`'s cheap tier used to return HTML BEFORE
+# `_post_navigation_stack` — so load-more / infinite-scroll never ran on the 2nd+ URL of that
+# domain (§0ca / SCRAPER_P7_DESIGN §1). This memo records what the FIRST browser visit saw so the
+# cheap-tier gate can decline when a later URL still needs a live page.
+#
+# Keyed by host (netloc, www-stripped) — same grain clearance uses. Per-RUN only: a stale endpoint
+# from a previous crawl must not silently produce an empty list.
+_EXHAUST_HINT: dict = {}
+_EXHAUST_HINT_LOCK = threading.Lock()
+_EXHAUST_HINT_MAX = 128
+_DYNAMIC_KINDS = frozenset(("load_more", "infinite_scroll"))
+
+
+def _hint_host(url: str) -> str:
+    try:
+        host = (urlparse(url or "").netloc or "").lower().strip().rstrip(".")
+        if "@" in host:
+            host = host.rsplit("@", 1)[-1]
+        host = host.split(":", 1)[0]
+        if host.startswith("www."):
+            host = host[4:]
+        return host
+    except Exception:                                                  # noqa: BLE001
+        return ""
+
+
+def remember_exhaust_hint(
+    url: str,
+    info: dict | None = None,
+    endpoint: dict | None = None,
+) -> None:
+    """Record whether this host's list is static or needs a browser (and any walkable API).
+
+    Never raises. A later STATIC page on a host already marked dynamic does NOT downgrade the
+    hint — one load-more page on the domain means later URLs must keep the browser until we know
+    otherwise. A walkable endpoint upgrades an existing dynamic hint.
+    """
+    host = _hint_host(url)
+    if not host:
+        return
+    info = info or {}
+    try:
+        steps = int(info.get("steps") or 0)
+    except (TypeError, ValueError):
+        steps = 0
+    kind = str(info.get("kind") or "")
+    if steps > 0 and kind in _DYNAMIC_KINDS:
+        memo_kind = kind
+    elif steps > 0:
+        # Exhausted something (unknown kind) — treat as dynamic so we don't cheap-tier skip it.
+        memo_kind = kind if kind in _DYNAMIC_KINDS else "load_more"
+    else:
+        memo_kind = "static"
+
+    ep_url = None
+    cursor = None
+    if endpoint and (endpoint or {}).get("url") and (endpoint or {}).get("walkable"):
+        ep_url = endpoint["url"]
+        cursor = {"params": list(endpoint.get("params") or [])}
+
+    with _EXHAUST_HINT_LOCK:
+        prev = _EXHAUST_HINT.get(host)
+        if prev and prev.get("kind") in _DYNAMIC_KINDS and memo_kind == "static":
+            if ep_url:
+                prev["endpoint"] = ep_url
+                prev["cursor"] = cursor
+                prev["seen_at"] = time.time()
+            return
+        if len(_EXHAUST_HINT) >= _EXHAUST_HINT_MAX and host not in _EXHAUST_HINT:
+            _EXHAUST_HINT.clear()
+        _EXHAUST_HINT[host] = {
+            "kind": memo_kind,
+            "endpoint": ep_url or ((prev or {}).get("endpoint")),
+            "cursor": cursor if cursor is not None else ((prev or {}).get("cursor")),
+            "seen_at": time.time(),
+        }
+
+
+def exhaust_hint(url: str) -> dict | None:
+    """Snapshot of the per-host memo, or None. Safe to pass across threads (deep copy)."""
+    host = _hint_host(url)
+    if not host:
+        return None
+    with _EXHAUST_HINT_LOCK:
+        row = _EXHAUST_HINT.get(host)
+        return copy.deepcopy(row) if row else None
+
+
+def cheap_tier_ok(url: str) -> tuple[bool, str]:
+    """Whether curl_cffi may serve this URL without a browser.
+
+    Returns (ok, reason):
+      · ``no_hint`` / ``static`` → cheap OK (classic ``?page=N`` HTML is enough)
+      · any dynamic kind          → decline; use the browser
+
+    ⚠️ ANY dynamic hint declines the cheap tier. An earlier branch allowed cheap when a
+    walkable XHR endpoint was remembered, on the theory that ``walk_endpoint`` would cover
+    pages 2..N — but ``walk_endpoint`` only runs inside ``_post_navigation_stack``, which
+    ``scrape()``'s cheap-tier early-return skips. Allowing cheap there was page-1 forever.
+    Until walk is also wired onto the cheap return path, dynamic → browser is the only
+    correct answer.
+    """
+    hint = exhaust_hint(url)
+    if not hint:
+        return True, "no_hint"
+    kind = str(hint.get("kind") or "static")
+    if kind not in _DYNAMIC_KINDS:
+        return True, "static"
+    return False, f"dynamic_{kind}"
+
+
+def record_page(info: dict, endpoint: dict | None = None, *, url: str = "") -> None:
     """Fold ONE page's receipt into the run ledger. Never raises — a malformed receipt must cost a
     statistic, never a page.
 
@@ -107,6 +220,8 @@ def record_page(info: dict, endpoint: dict | None = None) -> None:
     anything, and would make `pages` a count of "pages visited" wearing the name of something else.
     Endpoint discovery is deliberately NOT gated on that — it runs on every page and is reported on
     its own terms, so `endpoints` is not a subset of `pages`.
+
+    `url` (optional) also updates `_EXHAUST_HINT` so the cheap-tier gate can see what this host needs.
     """
     try:
         steps = int((info or {}).get("steps") or 0)
@@ -124,6 +239,8 @@ def record_page(info: dict, endpoint: dict | None = None) -> None:
                 _LEDGER["endpoints"] += 1
                 if (endpoint or {}).get("walkable"):
                     _LEDGER["walkable"] += 1
+        if url:
+            remember_exhaust_hint(url, info, endpoint)
     except Exception:                                                  # noqa: BLE001
         pass
 
@@ -144,6 +261,8 @@ def reset_exhaust_ledger() -> None:
     global _LEDGER
     with _LEDGER_LOCK:
         _LEDGER = _blank_ledger()
+    with _EXHAUST_HINT_LOCK:
+        _EXHAUST_HINT.clear()
 
 
 # ── the page-side probe ───────────────────────────────────────────────────────

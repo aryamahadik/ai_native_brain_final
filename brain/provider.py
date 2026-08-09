@@ -215,8 +215,19 @@ def chat_url(name: str | None = None) -> str:
 
 
 def headers(name: str | None = None, stream: bool = False) -> dict:
+    """Build provider auth headers. NEVER emits `Authorization: Bearer ` with an empty key —
+    httpx raises LocalProtocolError('Illegal header value b\\'Bearer \\'') on that shape, which
+    is what froze the investigation lane when a parent exported KEY='' and dotenv refused to
+    overwrite it (empty counts as set under load_dotenv(override=False))."""
     p = profile(name)
-    h = {"Authorization": f"Bearer {api_key(name)}", "Content-Type": "application/json"}
+    key = (api_key(name) or "").strip()
+    if not key:
+        env = p["key_env"]
+        raise RuntimeError(
+            f"{env} is empty — cannot call {p['label']}. "
+            f"Set it in .env (an empty inherited env var blocks dotenv fill)."
+        )
+    h = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     if stream:
         h["Accept"] = "text/event-stream"
     if p["attribution"]:                 # OpenRouter-only; other gateways just ignore/noise on them

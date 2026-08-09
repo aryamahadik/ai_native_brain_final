@@ -55,10 +55,18 @@ _SYSTEM_KEEP = frozenset({
 
 
 def brain_env(extra=None):
-    """Full env minus clearly-unrelated product secrets. For trusted first-party subprocesses."""
+    """Full env minus clearly-unrelated product secrets. For trusted first-party subprocesses.
+
+    Empty `*_API_KEY` values are DROPPED (not forwarded as ''). Child processes load .env with
+    override=False; an inherited blank key counts as set and blocks the real key from .env —
+    which produced `Authorization: Bearer ` and froze the investigation agent loop.
+    """
     env = {k: v for k, v in os.environ.items() if k not in _BRAIN_SECRET_DENYLIST}
     if extra:
         env.update(extra)
+    for k in list(env):
+        if k.endswith("_API_KEY") and not str(env.get(k) or "").strip():
+            env.pop(k, None)
     return env
 
 

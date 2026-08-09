@@ -1851,6 +1851,48 @@ def _noconclusion_result(query, em, ctx):
             "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
 
 
+def _is_auth_abort(exc) -> bool:
+    """True when the loop died because an LLM Authorization header was empty / illegal.
+
+    That failure cannot recover by calling finish_investigation — every further LLM call
+    hits the same empty Bearer. Retrying is what froze the UI on 'Still investigating…'
+    after the honest 'agent loop stopped early (…Illegal header value b\\'Bearer \\')' note.
+    """
+    if exc is None:
+        return False
+    msg = f"{type(exc).__name__}: {exc}".lower()
+    # Chain: LocalProtocolError wrapped in RuntimeError from agentloop / httpx.
+    cause = getattr(exc, "__cause__", None)
+    if cause is not None:
+        msg += f" | {type(cause).__name__}: {cause}".lower()
+    return (
+        "illegal header value" in msg
+        or "bearer " in msg and ("empty" in msg or "illegal" in msg)
+        or ("api_key is empty" in msg or "is empty — cannot call" in msg)
+    )
+
+
+def _auth_abort_result(query, em, exc):
+    """Honest terminal result when the LLM gateway key never made it into the child process."""
+    elapsed = round(time.time() - em.t0)
+    detail = f"{type(exc).__name__}: {exc}" if exc is not None else "missing API key"
+    msg = (
+        f"I halted this investigation after about {elapsed}s — the reasoning model could not "
+        f"be reached because its API key was empty in this process ({detail}). "
+        f"Nothing was fabricated. Check that DEEPINFRA_API_KEY / FIREWORKS_API_KEY / "
+        f"OPENROUTER_API_KEY is set in .env (an empty inherited env var blocks dotenv fill), "
+        f"then retry."
+    )
+    em.stage("halted", "Investigation halted — model API key missing", "clock",
+             status="done", cot=msg)
+    return {"route": "investigation", "query": query, "halted": True, "answer": msg,
+            "confidence": "none", "root_cause": None, "causal_status": "no_data",
+            "evidence_chain": [], "ruled_out": [], "missing_data": "", "counter_evidence": [],
+            "hypotheses": [], "primary": None, "timeline": [], "stats": {}, "case_file": None,
+            "sub_questions": [], "topics": [],
+            "grounding": {"checked": 0, "entailed": 0, "pass_rate": None}}
+
+
 def _drive_loop(em, gen, hard_deadline_ts):
     """Consume the agentloop generator, throttling its REASONING/CONTENT deltas into periodic
     `em.note(...)` pulses (U3 — NOT a timeline stage card, see the module docstring; the
@@ -1864,6 +1906,9 @@ def _drive_loop(em, gen, hard_deadline_ts):
     is exactly the kind of failure `_auto_finish` + the no-conclusion/halted fallbacks exist
     to degrade gracefully from.
 
+    Returns the abort exception (or None). Auth/empty-Bearer aborts MUST be returned so
+    `_run_body` can skip `_auto_finish` (another LLM call that would hang the same way).
+
     V1 hardening: `gen` is now consumed through Layer 2 (`_bounded_iter`) — one `next()` pull
     is one model turn or one tool call, capped so a single wedged one can't hang this forever
     (see the module note above `HARD_DEADLINE_GRACE_SEC`). The cap starts at
@@ -1874,6 +1919,7 @@ def _drive_loop(em, gen, hard_deadline_ts):
     reasoning_buf, content_buf = [], []
     r_state, c_state = [0, 0.0], [0, 0.0]
     step_cap = [EXPLORE_STEP_MAX_SEC]
+    abort = None
 
     def _flush(buf, state):
         full = "".join(buf)
@@ -1920,14 +1966,17 @@ def _drive_loop(em, gen, hard_deadline_ts):
     except llm_mod.HaltError:
         raise
     except _StepTimeout as e:
+        abort = e
         em.note(f"A single step took too long ({e}) and was abandoned — finalizing with "
                 "what was gathered so far. Nothing was fabricated.")
     except Exception as e:                                        # noqa: BLE001 — never crash the run
+        abort = e
         em.note(f"agent loop stopped early ({type(e).__name__}: {e}); finalizing with what was gathered.")
 
     # U3 — no trailing "done" card either: nothing was opened above (see `_flush`), so there
     # is nothing to close. `reasoning_buf`/`content_buf` still exist for the throttling state
     # `_flush` needs while the loop runs; no final emission is needed once it ends.
+    return abort
 
 
 def run_investigation(query, context="", emit=None, db=None, budget_sec=None, cancel_fn=None):
@@ -2124,7 +2173,18 @@ def _run_body(query, context, em, db, budget_sec, cancel_fn, hard_deadline_ts):
     gen = agentloop_loop.run(spec, msgs, tool_names=list(agent_tools.TOOL_NAMES),
                              cancel_fn=cancel_fn, max_turns=DEFAULT_MAX_TURNS,
                              max_sec=loop_max_sec)
-    _drive_loop(em, gen, hard_deadline_ts)
+    loop_abort = _drive_loop(em, gen, hard_deadline_ts)
+
+    # Empty/illegal Authorization: Bearer  — every further LLM call fails the same way. Do NOT
+    # wait for an in-flight kernel or call `_auto_finish` (both re-hit the provider and hang the
+    # UI on "Still investigating…" / "Finishing investigation"). Ship an honest halt + final.
+    if _is_auth_abort(loop_abort) and ctx.final_result is None:
+        result = _auth_abort_result(query, em, loop_abort)
+        result = _linkify_citations(result)
+        result = _sanitize_prompt_leakage(result)
+        em.final(result)
+        _seal_emitter(em)  # stop watchdog heartbeats / stray stage cards after the halt
+        return result
 
     # ── D6 (MEASURED BUG, 2026-07-26): a kernel that is STILL WRITING is not a kernel that
     # failed. `tools._drive_with_watchdog` abandons the GENERATOR on a timeout but the daemon

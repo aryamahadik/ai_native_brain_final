@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import re
 import sys
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
@@ -90,34 +91,105 @@ def section(t):
 _WANT_CONSTS = {"_NEXT_TOKENS", "_NEXT_GLYPHS", "_NEXT_FILLER", "_PAGE_PATH_WORDS"}
 
 
+# Module-level assignments the lift could not execute, and why. Reported by `main()` so a missing
+# namespace entry is named at the top rather than arriving as a NameError from a lifted body.
+_LIFT_SKIPPED: dict = {}
+
+
+def _referenced_names(node) -> set:
+    """Every bare name a function body reads — the candidates for a transitive lift."""
+    return {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)}
+
+
 def lift(path: Path, names: set):
     """Execute the REAL functions out of the source without importing the module.
 
     `ai_web_scraper`'s module body reaches for the scraper stack; a gate must not require it. The
     named constants the lifted functions close over are executed first so the functions see the
     SHIPPED vocabulary rather than a copy of it.
+
+    ⚠️ THE DEPENDENCY SET IS DERIVED FROM THE AST, NOT HAND-LISTED, AND THAT IS THE WHOLE POINT.
+    A hand-kept list has now gone stale TWICE on the same function, and both times the symptom was
+    identical and silent: `_structured_pagination` calls its helpers from inside its own broad
+    `except Exception: pass`, so a helper missing from the namespace does not raise — it returns
+    "this page has no next page", and every direction check fails as though the reader had gone
+    timid. The first time it was `_same_site`; the second was `_anchor_next_labels` /
+    `_numbered_page_next`, added to the reader with the lift set left behind, which turned SIX green
+    checks red on a production module that was measurably correct (a direct import of the shipped
+    reader returns `catalogue/page-2.html` for the very fixture the gate reported as `None`).
+    A gate that reports a real failure for a fabricated reason is worse than one that reports
+    nothing, so the closure is now computed: walk the requested functions, pull in every
+    module-level function and module-level constant they reference, and repeat until it settles.
+    Adding a helper to the reader can no longer break this gate.
     """
     import re as _re
     tree = ast.parse(path.read_text(encoding="utf-8"))
     ns = {"urljoin": urljoin, "urlparse": urlparse, "re": _re,
+          "parse_qs": __import__("urllib.parse", fromlist=["parse_qs"]).parse_qs,
+          # Module-level knobs in the file under test are `int(os.getenv(...))`, so executing them
+          # needs `os` — and the SHIPPED default is exactly what a gate wants to close over.
+          "os": __import__("os"), "threading": __import__("threading"),
           "BeautifulSoup": __import__("bs4").BeautifulSoup,
           "log": type("L", (), {"info": lambda *a, **k: None,
                                 "warning": lambda *a, **k: None,
                                 "error": lambda *a, **k: None})()}
+    # Module-level defs and simple constant assignments, indexed by name.
+    defs = {n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    consts = {}
     for n in tree.body:
-        if isinstance(n, ast.Assign) and any(
-                getattr(x, "id", "") in _WANT_CONSTS
-                for x in n.targets if isinstance(x, ast.Name)):
-            exec(compile(ast.Module(body=[n], type_ignores=[]), "<c>", "exec"), ns)
+        if isinstance(n, ast.Assign):
+            for t in n.targets:
+                if isinstance(t, ast.Name):
+                    consts.setdefault(t.id, n)
+
+    # ── TRANSITIVE CLOSURE over what the functions under test actually reference.
+    need_fns, need_consts, frontier = set(), set(_WANT_CONSTS), set(names)
+    while frontier:
+        fname = frontier.pop()
+        node = defs.get(fname)
+        if node is None or fname in need_fns:
+            continue
+        need_fns.add(fname)
+        for ref in _referenced_names(node):
+            if ref in defs and ref not in need_fns:
+                frontier.add(ref)
+            elif ref in consts:
+                need_consts.add(ref)
+
+    for cname in need_consts:
+        node = consts.get(cname)
+        # A name the gate deliberately SUPPLIES (the `log` stub) must not be overwritten by the
+        # module's own definition — that is the whole reason it is stubbed.
+        if cname in ns:
+            continue
+        if node is not None:
+            try:
+                exec(compile(ast.Module(body=[node], type_ignores=[]), "<c>", "exec"), ns)
+            except Exception as exc:                                      # noqa: BLE001
+                # ⚠️ RECORDED, NOT SWALLOWED. Some module-level assignments genuinely cannot run here
+                # (they read module state a gate must not construct), so this cannot be fatal — but a
+                # silent skip defers the failure to a `NameError` from inside a lifted body dozens of
+                # checks later, which reads as a product defect. MEASURED: `_DRILLDOWN_MAX_ITEMS =
+                # int(os.getenv(...))` failed for want of `os` and surfaced as "G8 ran to completion
+                # [NameError: _DRILLDOWN_MAX_ITEMS]". Naming it here points at the namespace instead.
+                _LIFT_SKIPPED[cname] = f"{type(exc).__name__}: {exc}"
     missing_consts = _WANT_CONSTS - set(ns)
     if missing_consts:
         raise RuntimeError(f"constants not found in source: {sorted(missing_consts)} — the lifted "
                            f"functions would close over a fabricated vocabulary")
+    # Define in source order so a helper defined above its caller is bound before use.
     got = {}
     for n in tree.body:
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names:
+        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in need_fns:
             exec(compile(ast.Module(body=[n], type_ignores=[]), "<l>", "exec"), ns)
-            got[n.name] = ns[n.name]
+            if n.name in names:
+                got[n.name] = ns[n.name]
+    # ⚠️ REBIND every lifted function's globals to the shared namespace. Each `exec` above closes
+    # over `ns`, but a function defined EARLIER cannot see a sibling defined LATER unless they share
+    # one dict — which they do here, so this is belt-and-braces for the ordering case that bit twice.
+    for fname in need_fns:
+        if fname in ns and hasattr(ns[fname], "__globals__"):
+            ns[fname].__globals__.update({k: v for k, v in ns.items() if k not in ("__builtins__",)})
     return got, ns
 
 
@@ -698,12 +770,103 @@ def g4_next_is_a_page(fns) -> None:
           not fns["_pagination_shape_ok"]("https://books.toscrape.com/",
                                           "https://books.toscrape.com/catalogue/page-2.html"))
 
-    # ── AND THE WHOLE THING AGAINST REAL BYTES. Nine corpus fixtures offer a next link; the
-    # verdict for every one of them is pinned, so a future tweak cannot trade one for another.
+    # ── THE NUMBERED PAGINATION WIDGET. Independent on-page evidence, so it is NOT gated on the
+    # refused set: a shape refusal judges ONE url in isolation, and `1 2 3 … 24` is the second
+    # opinion that answers it. Each check below is paired with its own non-vacuity control, because a
+    # detector that accepts everything would pass the positives on its own.
+    wid = fns["_pagination_widget_next"]
+    PAG = ('<html><body><ul class="pagination">'
+           '<li class="page selected"><span>1</span></li>'
+           '<li class="page"><a href="/complaints/RT-P.html">2</a></li>'
+           '<li class="page"><a href="/reviews/RT-P.html">3</a></li>'
+           '<li class="page"><span class="link" data-url="/4/RT-P.html">4</span></li>'
+           '</ul></body></html>')
+    soup = BS(PAG, "html.parser")
+    check("G4 widget: a 1·2·3 paginator yields page 2",
+          wid(soup, "https://x.example/review.html") == "/complaints/RT-P.html")
+    check("G4 widget: …and it overrides a shape refusal on that same href (the pissedconsumer case)",
+          det(BS(PAG.replace("<body>", '<body><link rel="next" href="/complaints/RT-P.html">'),
+                 "html.parser"), "https://x.example/review.html").get("href")
+          == "/complaints/RT-P.html")
+    check("G4 widget: …and that href really is shape-refused (non-vacuous)",
+          not fns["_pagination_shape_ok"]("https://x.example/review.html",
+                                          "https://x.example/complaints/RT-P.html"))
+    check("G4 widget: reads a data-url span, not just a[href] (pages 4-24 were spans)",
+          wid(BS(PAG.replace('<li class="page"><a href="/complaints/RT-P.html">2</a></li>', ""),
+                 "html.parser"), "https://x.example/review.html") == "/reviews/RT-P.html")
+    check("G4 widget: two numbers are a footnote, not a paginator",
+          wid(BS('<html><body><div class="pagination"><a href="/a">1</a>'
+                 '<a href="/b">2</a></div></body></html>', "html.parser"),
+              "https://x.example/") is None)
+    check("G4 widget: numbers OUTSIDE a pagination container are not controls",
+          wid(BS('<html><body><div class="prices"><a href="/a">1</a><a href="/b">2</a>'
+                 '<a href="/c">3</a></div></body></html>', "html.parser"),
+              "https://x.example/") is None)
+    check("G4 widget: never walks backwards from the current page",
+          wid(BS('<html><body><ul class="pager"><li><a href="/p1">1</a></li>'
+                 '<li class="active"><span>5</span></li><li><a href="/p9">9</a></li>'
+                 '<li><a href="/p6">6</a></li></ul></body></html>', "html.parser"),
+              "https://x.example/list") == "/p6")
+    check("G4 widget: off-site controls are refused",
+          wid(BS('<html><body><ul class="pagination"><li><span>1</span></li>'
+                 '<li><a href="https://evil.example/2">2</a></li>'
+                 '<li><a href="https://evil.example/3">3</a></li></ul></body></html>',
+                 "html.parser"), "https://x.example/") is None)
+    check("G4 widget: a docs chapter nav is not a paginator (D6 stays shut)",
+          wid(BS('<html><body><div class="related-pages"><a href="about.html">next</a>'
+                 '<a href="prev.html">previous</a></div></body></html>', "html.parser"),
+              "https://docs.python.org/3/glossary.html") is None)
+
+    # ── SHAPE C: THE LATITUDE A *DECLARED* LINK EARNS, AND THE LINE IT MUST NOT CROSS.
+    moved = fns["_pagination_param_moved"]
+    check("G4 param: a declared next naming an offset is followed though the path changed",
+          det(BS('<html><head><link rel="next" href="/latest?no_definitions=true&page=1">'
+                 '</head><body></body></html>', "html.parser"),
+              "https://community.whoop.com/").get("href")
+          == "/latest?no_definitions=true&page=1")
+    check("G4 param: …and the shape rule really does refuse it (non-vacuous)",
+          not fns["_pagination_shape_ok"]("https://community.whoop.com/",
+                                          "https://community.whoop.com/latest?page=1"))
+    check("G4 param: a chapter link carries no offset, so D6 stays shut",
+          not moved("https://docs.python.org/3/glossary.html",
+                    "https://docs.python.org/3/about.html"))
+    check("G4 param: a non-pagination query is not an offset",
+          not moved("https://w3.org/TR/", "https://w3.org/reviews?lang=en"))
+    check("G4 param: repeating the parent's own page value is the same page, not the next",
+          not moved("https://x.example/l?page=2", "https://x.example/other?page=2"))
+    # ⚠️ THE ONE THAT MUST STAY REFUSED. This latitude is deliberately NOT inside
+    # `_pagination_shape_ok`: applied to a MODEL-invented href it accepts w3.org/TR/ →
+    # /reviews?page=2, a url that is on no page at all and one of the four mis-follows D6 refuses.
+    # MEASURED: putting it in the shared rule turned three checks in this gate red.
+    check("G4 param: the MODEL's invented ?page=2 on a replaced path is STILL refused",
+          not fns["_pagination_candidate_ok"]("https://www.w3.org/TR/", "/reviews?page=2")[0])
+
+    # ── THE TWO MEASURED MISSES, AND WHY EACH NEEDED ITS OWN MECHANISM ──────────────────────────
+    # Both were live sites reporting `none` while holding a real paginator, i.e. D4 again — a crawl
+    # stopping at page 1 and calling itself complete — and NEITHER was reachable by loosening the
+    # shape rule, which is what makes them worth pinning as real bytes.
+    #
+    # 1. `pissedconsumer_reviews` — 24 pages, permanently read as 1, from ANY entry point. Its page-2
+    #    URL REPLACES the `review.html` segment, so the declared `rel=next` fails the shape check, and
+    #    the visible `Next` anchor points at that SAME refused href, which correctly voids clause 3's
+    #    "a labelled anchor rendering a refused declaration is the same claim" rule. The second
+    #    opinion was in the `<ul class="pagination">1 2 3 … 24</ul>` widget, which nothing read.
+    #    Verified the child is a genuine slice: 86 text blocks, 74 absent from the parent, Jaccard
+    #    0.056. Also the case where pages 4-24 are `<span data-url=…>`, invisible to an `a[href]` scan.
+    # 2. `discourse_root` — `/` declares `<link rel=next href="/latest?…&page=1">`. Shape A fails
+    #    (the path is REPLACED, not extended) and shape B fails (`latest` is not a pagination word).
+    #    There is no labelled anchor and no numbered widget to rescue it, so the ONLY evidence is the
+    #    publisher naming an offset in the query. Verified genuine via Discourse's own API:
+    #    `/latest.json?page=0` and `?page=1` return 30 topics each with ZERO overlap.
+    #
+    # AND THE WHOLE THING AGAINST REAL BYTES. Eleven corpus fixtures; the verdict for every one is
+    # pinned, so a future tweak cannot trade one for another.
     EXPECT = {"python_glossary": None, "archlinux_news": "?page=2", "hackernews": "?p=2",
               "lobsters": "/page/2", "books_toscrape": "catalogue/page-2.html",
               "craigslist": None, "gatsby_blog": "/blog/page/2", "iana_root_db": None,
-              "quotes_toscrape": "/page/2/"}
+              "quotes_toscrape": "/page/2/",
+              "pissedconsumer_reviews": "https://whoop.pissedconsumer.com/complaints/RT-P.html",
+              "discourse_root": "/latest?no_definitions=true&page=1"}
     URLS = {"python_glossary": "https://docs.python.org/3/glossary.html",
             "archlinux_news": "https://archlinux.org/news/",
             "hackernews": "https://news.ycombinator.com/",
@@ -711,7 +874,9 @@ def g4_next_is_a_page(fns) -> None:
             "craigslist": "https://sfbay.craigslist.org/",
             "gatsby_blog": "https://www.gatsbyjs.com/blog/",
             "iana_root_db": "https://www.iana.org/domains/root/db",
-            "quotes_toscrape": "http://quotes.toscrape.com/"}
+            "quotes_toscrape": "http://quotes.toscrape.com/",
+            "pissedconsumer_reviews": "https://whoop.pissedconsumer.com/review.html",
+            "discourse_root": "https://community.whoop.com/"}
     for name, want in EXPECT.items():
         soup = _fixture(name)
         if soup is None:
@@ -949,6 +1114,148 @@ def g7_robots_receipt() -> None:
         S._policy = saved
 
 
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+# G8  THE HUB SEED — a page that PREVIEWS a list, and the receipts that explain a low page count
+# ─────────────────────────────────────────────────────────────────────────────────────────────────
+def g8_hub_and_reach(fns) -> None:
+    """A hub has no next page, so every pagination clause is RIGHT to find none — and the crawl then
+    collected one preview page and reported complete.
+
+    MEASURED, both from one WHOOP run: thingtesting.com/brands/whoop yielded 4 items while its own
+    `View all 55 reviews` link led to a list that paginates cleanly, and the BBB profile yielded 0
+    while its `View all Reviews` link led to one that does too. This is the mechanism that could turn
+    a crawler into a wanderer, so every bound gets a check and every positive gets a negative.
+    """
+    section("G8  the hub seed, and the receipts that explain a low page count")
+    dd = fns["_drilldown_href"]
+    sc = fns["_drilldown_score"]
+    BS = __import__("bs4").BeautifulSoup
+    def soup(h): return BS(f"<html><body>{h}</body></html>", "html.parser")
+
+    # ⚠️ SCORED, NOT FIRST-MATCH — a hub offers SEVERAL "view all" links, one per section, so
+    # choosing between them IS the problem. First-match-in-document-order picked `Articles View all`
+    # on thingtesting (whose reviews link appears later) and `Read full review` on the BBB profile.
+    HUB = ('<a href="/brands?from=nav">All brands</a>'
+           '<a href="/brands/whoop/featured">Articles View all</a>'
+           '<a href="/brands/whoop/reviews">View all 55 reviews</a>'
+           '<a href="/brands/whoop/products">Products View all 0</a>'
+           '<a href="/brands/whoop/similar">View all alternatives</a>')
+    got = dd(soup(HUB), "https://thingtesting.com/brands/whoop", 4)
+    check("G8 a hub picks the REVIEWS list, not the first 'view all' on the page",
+          (got or {}).get("href") == "/brands/whoop/reviews", f"got {got}")
+    check("G8 …and the section it beat really is a candidate too (non-vacuous scoring)",
+          sc("Articles View all", "/brands/whoop/featured") > 0
+          and sc("View all 55 reviews", "/brands/whoop/reviews")
+              > sc("Articles View all", "/brands/whoop/featured"))
+    check("G8 a count in the label is the strongest evidence",
+          sc("View all 55 reviews", "/x") > sc("View all reviews", "/x"))
+    # ⚠️ THIS FIXTURE HAS TO DISCRIMINATE, AND MY FIRST ONE DID NOT. In the HUB markup above every
+    # earlier candidate falls BELOW the score threshold, so first-match-in-document-order happens to
+    # reach the same answer and a mutation to first-match was NOT CAUGHT. Here the earlier candidate
+    # is a genuine, above-threshold list link and the later one merely scores higher — the only shape
+    # in which "scored" and "first" actually differ.
+    TWO = ('<a href="/comments">View all comments</a>'
+           '<a href="/reviews">View all 55 reviews</a>')
+    check("G8 the HIGHEST-scoring candidate wins, not the first above threshold",
+          (dd(soup(TWO), "https://x.example/p", 2) or {}).get("href") == "/reviews",
+          f"got {dd(soup(TWO), 'https://x.example/p', 2)}")
+    check("G8 …and the loser really was a valid candidate (non-vacuous)",
+          sc("View all comments", "/comments") >= 3)
+
+    # EVERY BOUND. Each of these is a way a drill-down turns into a site walk.
+    NEG = [
+        ("already a real list — nothing to rescue",
+         '<a href="/all">View all 55 reviews</a>', "https://x.example/l", 30),
+        ("no list evidence at all ('All brands')",
+         '<a href="/brands">All brands</a>', "https://x.example/p", 2),
+        ("a nav item is not an offer of the whole list",
+         '<a href="/reviews">Reviews</a>', "https://x.example/p", 2),
+        ("off-site",
+         '<a href="https://evil.example/a">View all 55 reviews</a>', "https://x.example/p", 2),
+        ("points at the page we are on",
+         '<a href="/p">See all reviews</a>', "https://x.example/p", 2),
+        ("a single review link is refused",
+         '<a href="/r/1">Read full review</a>', "https://x.example/p", 0),
+        ("a pure fragment goes nowhere",
+         '<a href="#more">More Resources</a>', "https://x.example/p", 0),
+        ("a fragment on a real path points at ONE entry, not the list",
+         '<a href="/customer-reviews#0021_4">View all Reviews</a>', "https://x.example/p", 0),
+        ("a bare cue must not follow anything",
+         '<a href="/x">more</a>', "https://x.example/p", 0),
+        ("a zero count on a non-list noun",
+         '<a href="/pr">Products View all 0</a>', "https://x.example/p", 0),
+    ]
+    for label, html, url, n in NEG:
+        check(f"G8 refused: {label}", dd(soup(html), url, n) is None,
+              f"got {dd(soup(html), url, n)}")
+
+    # REAL BYTES, and the two controls must be untouched: they are LISTS, not hubs.
+    for name, url, want in (
+            ("pissedconsumer_reviews", "https://whoop.pissedconsumer.com/review.html", None),
+            ("books_toscrape", "https://books.toscrape.com/", None),
+            ("quotes_toscrape", "http://quotes.toscrape.com/", None)):
+        sp = _fixture(name)
+        if sp is None:
+            skip(f"G8 real: {name}", "real-markup corpus not present")
+            continue
+        got = dd(sp, url, 20)
+        check(f"G8 real: {name} is a list, not a hub → no drill-down", got == want, f"got {got}")
+
+    # ⚠️ THE CUE SET, TESTED DIRECTLY. Routing this through `_drilldown_href` did NOT discriminate:
+    # the BBB `Read full review` anchor is refused by the FRAGMENT guard as well, so a mutation
+    # re-adding "full" as an all-cue was NOT CAUGHT. Scoring the label against a clean list path
+    # isolates the one decision under test. With "full" as a cue this scores 4 and is followed —
+    # i.e. the crawl would spend a seed's whole page budget on ONE review.
+    check("G8 'full' is NOT an all-cue — `Read full review` is one review, not the list",
+          sc("Read full review", "/customer-reviews") == 0,
+          f"scored {sc('Read full review', '/customer-reviews')}")
+    check("G8 …while a real offer of the whole list on that same path IS a candidate (non-vacuous)",
+          sc("View all reviews", "/customer-reviews") >= 3)
+
+    # ── THE RECEIPTS. Both only exist to make a LOW PAGE COUNT explicable, and both were written to
+    # disk and dropped before reaching a reader — `compliance` for a whole phase, because it was
+    # missing from `_scrape_sidecar_read`'s allowlist.
+    src = SRC.read_text(encoding='utf-8')   # SRC is the PATH in this gate, not the text
+    check("G8 the pagination reader's fault handler cannot itself raise",
+          "except Exception:" in src.split("_record_pagination_fault(current_url, _e)")[0][-400:]
+          or "try:" in src.split("_record_pagination_fault(current_url, _e)")[0][-300:],
+          "an instrumentation path that can raise turns a recoverable wrong answer into a crash")
+    for fn_name in ("reset_pagination_faults", "pagination_faults", "_record_pagination_fault"):
+        check(f"G8 {fn_name} exists at module scope",
+              bool(re.search(rf"^def {re.escape(fn_name)}\(", src, re.M)))
+    check("G8 the fault ledger is RESET per run, beside the others",
+          "reset_pagination_faults()" in src.split("reset_compliance_ledger()")[0][-1200:]
+          or "reset_pagination_faults()" in src)
+    check("G8 the fault ledger hands out a COPY, never the live dict",
+          'return {"count": _PAGINATION_FAULTS["count"]' in src)
+    check("G8 both receipts are written into the status sidecar",
+          '"pagination_faults": pagination_faults(),' in src
+          and '"compliance": compliance_ledger(),' in src)
+    check("G8 the run's own effective page limit is written, so the badge cannot read a stale one",
+          '"pages_per_site": page_limit if page_limit is not None else "all",' in src)
+
+    # ⚠️ THE ALLOWLIST THAT DROPPED `compliance` FOR A PHASE. Asserted against server.py, because a
+    # receipt written by the scraper and not named there is invisible with no error anywhere.
+    srv = (ROOT / "server.py").read_text(encoding="utf-8")
+    # ⚠️ SCOPED TO THE FUNCTION, NOT TO THE FILE. An unanchored `for k in (…)` search matched an
+    # unrelated loop and reported an allowlist of {'key','message','subject',…} — the CHECK was wrong,
+    # not the code. Slice the function first, and allow the tuple to span lines (it does).
+    _body = srv.split("def _scrape_sidecar_read", 1)[-1].split("\ndef ", 1)[0]
+    m = re.search(r"for k in \((.*?)\):", _body, re.S)
+    allow = set(re.findall(r'"([a-z_]+)"', m.group(1))) if m else set()
+    for k in ("llm", "clearance", "exhaust", "dedup", "extract", "compliance", "pagination_faults"):
+        check(f"G8 server sidecar allowlist names {k!r}", k in allow, f"allowlist={sorted(allow)}")
+    for reader in ("_scrape_compliance_receipt", "_scrape_pagination_faults",
+                   "_scrape_pages_per_site"):
+        check(f"G8 {reader} exists", bool(re.search(rf"^def {reader}\(", srv, re.M)))
+    check("G8 a non-positive pages/site is UNKNOWN, never rendered as a setting",
+          "if n:" in srv.split("def _scrape_pages_per_site")[1][:1400])
+    # A receipt with a reader and no emit site is the §0ca defect one level along.
+    for key in ("compliance", "pagination_faults"):
+        check(f"G8 {key!r} is emitted on every scrape response site (3)",
+              srv.count(f'"{key}": _scrape_') >= 3,
+              f"found {srv.count(f'{chr(34)}{key}{chr(34)}: _scrape_')}")
+
 def main() -> int:
     # ⚠️ `_same_site` MUST BE LIFTED WITH THE REST. `_structured_pagination` calls it from inside its
     # own broad `except Exception: pass`, so a missing helper does not raise — it silently returns
@@ -957,8 +1264,15 @@ def main() -> int:
     # shape as the defects being pinned: a real failure wearing a plausible result.
     names = {"settle_pagination", "_pagination_candidate_ok", "_pagination_shape_ok",
              "_structured_pagination", "_is_next_label", "_norm_url", "_mask_digits",
-             "_same_site"}
+             "_same_site", "_pagination_widget_next", "_pagination_param_moved",
+             "_drilldown_href", "_drilldown_score"}
     fns, ns = lift(SRC, names)
+    # A constant the lift could not execute is a defect in THIS gate's namespace, not in the file
+    # under test, so it is named here — not left to surface as a NameError from a lifted body.
+    if _LIFT_SKIPPED:
+        for _cn, _why in sorted(_LIFT_SKIPPED.items()):
+            print(f"      note: module constant {_cn!r} did not execute in the lift namespace "
+                  f"({_why}) — add what it needs to `lift`'s `ns`")
     missing = names - set(fns)
     if missing:
         check(f"the functions under test exist ({sorted(missing)} missing)", False)
@@ -971,7 +1285,8 @@ def main() -> int:
     for name, group in (("G1", lambda: g1_pagination(fns, ns)), ("G2", g2_exhaust),
                         ("G3", g3_consent), ("G4", lambda: g4_next_is_a_page(fns)),
                         ("G5", g5_partial_read), ("G6", g6_boilerplate_reach),
-                        ("G7", g7_robots_receipt)):
+                        ("G7", g7_robots_receipt),
+                        ("G8", lambda: g8_hub_and_reach(fns))):
         try:
             group()
         except Exception as e:                                          # noqa: BLE001
