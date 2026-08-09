@@ -32,6 +32,11 @@ import {
   attachChatArtifact, attachChatPage, exportPageDraft, findExportedPage, listThreadFiles,
 } from "@/lib/chatFiles";
 import { readQuotaBlock } from "@/lib/scrapeWizard";
+import {
+  isLatestAssistantTurn,
+  isPendingWizardMarker,
+  persistWizardToolResult,
+} from "@/lib/persist-wizard-result";
 
 /** One file the user attached in this thread (GET /api/chat/threads/{tid}/files). */
 type ThreadFile = {
@@ -67,6 +72,13 @@ const POLL_MS = 2500;
 
 type GateArgs = { query?: string };
 type GateResult = {
+  /** Exact durable-open marker emitted by the config-first route. */
+  pending?: boolean;
+  kind?: string;
+  version?: number;
+  /** A terminal transport/setup failure. Kept separate from `stopped`: stopped is a deliberate
+   * user choice with an actionable connected-data path; an error must never look like that choice. */
+  error?: string;
   /** `stopped` = the scrape ended without finishing (user pressed Stop, or another scrape replaced
    *  it). Deliberately NOT the same as `internal`: nothing was investigated, and the committed card
    *  offers the investigation as a choice rather than making it silently. */
@@ -373,7 +385,8 @@ export function InvestigationGateForm({
   initialPicked,
 }: {
   query: string;
-  addResult: (r: GateResult) => void;
+  /** Resolves true only after this exact gate decision is durable and reflected locally. */
+  addResult: (r: GateResult) => Promise<boolean>;
   /** Resolved BEFORE this form is mounted (see `useThreadFiles`) so the card paints complete on its
    *  first frame instead of growing a file list two seconds in. */
   files: ThreadFile[];
@@ -484,21 +497,29 @@ export function InvestigationGateForm({
      ONE exit for all of them: commit a `stopped` result explaining what happened and start NOTHING.
      The frozen card then offers the internal investigation as an explicit one-click choice, so the
      turn is never a dead end and never silently becomes something the user didn't ask for. */
-  const stopHere = (note: string, seedsLocal: string[] = [], sidLocal: string | null = null) => {
-    if (!alive.current) return;        // an abandoned gate commits nothing, same rule as dispatching
+  const stopHere = async (
+    note: string,
+    seedsLocal: string[] = [],
+    sidLocal: string | null = null,
+  ): Promise<boolean> => {
+    if (!alive.current) return false;  // an abandoned gate commits nothing, same rule as dispatching
     setPhase("idle");
     fired.current = false;
-    addResult({
+    return addResult({
       choice: "stopped", external: false, note,
       scrape_query: scrapeQuery, scrape_id: sidLocal, seeds: seedsLocal,
     });
   };
 
-  const chooseInternal = () => {
+  const chooseInternal = async () => {
     if (fired.current) return;
     fired.current = true;
-    addResult({ choice: "internal", external: false });
-    void runInvestigation(false);
+    if (await addResult({ choice: "internal", external: false })) {
+      void runInvestigation(false);
+    } else if (alive.current) {
+      fired.current = false;
+      setErr("Couldn’t save that choice. Please try again.");
+    }
   };
 
   // YES → wait for the scrape + its KG ingest, then investigate WITH external data.
@@ -532,8 +553,8 @@ export function InvestigationGateForm({
       // is no longer running. That is not a finished scrape — do NOT fall through and investigate,
       // or starting a scrape in one thread silently launches an investigation in another.
       if (sid && st.scrape_id && st.scrape_id !== sid) {
-        stopHere("Another web scrape replaced this one, so it didn't finish.",
-                 seedsLocal ?? [], sidLocal ?? null);
+        await stopHere("Another web scrape replaced this one, so it didn't finish.",
+                       seedsLocal ?? [], sidLocal ?? null);
         return;
       }
       const scrapeStatus = String(st.status || "");
@@ -542,8 +563,8 @@ export function InvestigationGateForm({
       // together as `status !== "running"` — so pressing Stop ingested the partial pages and
       // immediately launched the investigation, which is the opposite of what Stop means.
       if (scrapeStatus === "stopped") {
-        stopHere("You stopped the web scrape, so no investigation was started.",
-                 seedsLocal ?? [], sidLocal ?? null);
+        await stopHere("You stopped the web scrape, so no investigation was started.",
+                       seedsLocal ?? [], sidLocal ?? null);
         return;
       }
       const kg = (st.kg_ingest || {}) as Record<string, unknown>;
@@ -579,10 +600,10 @@ export function InvestigationGateForm({
       if (scrapeTerminal && (kgStatus === "complete" || kgStatus === "error") && !kg.queued) break;
     }
     setPhase("launching");
-    addResult({
+    if (!(await addResult({
       choice: "external", external: true, scrape_query: scrapeQuery,
       scrape_id: sidLocal ?? null, seeds: seedsLocal ?? [],
-    });
+    }))) return;
     void runInvestigation(true);
   };
 
@@ -643,7 +664,7 @@ export function InvestigationGateForm({
         // data and getting an investigation you didn't ask for — with no scrape — is exactly the
         // silent hand-over the user objected to. Say what happened and let them press the button.
         setErr(null);
-        stopHere("No external sources were found for that search, so nothing was scraped.", seeds);
+        await stopHere("No external sources were found for that search, so nothing was scraped.", seeds);
         return;
       }
       const started = await fetch(`${API_BASE}/api/webscrape/start`, {
@@ -660,7 +681,7 @@ export function InvestigationGateForm({
            frozen card, which then offers the internal-only investigation as an explicit choice. */
         const blocked = readQuotaBlock(started);
         if (blocked) {
-          stopHere(`${blocked.reason} Nothing was scraped.`, seeds);
+          await stopHere(`${blocked.reason} Nothing was scraped.`, seeds);
           return;
         }
         // A scrape is ALREADY RUNNING (the common case after a reload) → wait for that one rather
@@ -669,14 +690,14 @@ export function InvestigationGateForm({
         if (await adoptRunning()) return;
         // Genuinely couldn't start — and nothing is running to adopt. Do NOT fall through to an
         // investigation the user didn't ask for; report it and let them choose.
-        stopHere(started?.error || "The web scrape couldn't be started, so nothing was scraped.", seeds);
+        await stopHere(started?.error || "The web scrape couldn't be started, so nothing was scraped.", seeds);
         return;
       }
       const startedId = typeof started?.scrape_id === "string" && started.scrape_id.trim()
         ? started.scrape_id.trim()
         : "";
       if (!startedId) {
-        stopHere("The scrape server did not return a run ID, so live progress was not opened.", seeds);
+        await stopHere("The scrape server did not return a run ID, so live progress was not opened.", seeds);
         return;
       }
       setSid(startedId);
@@ -690,13 +711,19 @@ export function InvestigationGateForm({
          the dock closes, and the COMMITTED card owns the watch. That card re-mounts every time the
          thread is opened, so the watch RESUMES instead of dying with the form — which is also why
          switching away no longer strands the run. */
-      addResult({
+      const committed = await addResult({
         choice: "external", external: true, watching: true,
         scrape_query: q, scrape_id: startedId, seeds,
       });
+      if (!committed && alive.current) {
+        // The scrape has started; do not let a second click race it. Keep the panel visible and
+        // make the missing durable receipt explicit instead.
+        setPhase("idle");
+        setErr("The scrape started, but this setup could not be saved. Keep this chat open while it runs.");
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "Scrape setup failed";
-      stopHere(`${msg} — nothing was scraped.`, []);
+      await stopHere(`${msg} — nothing was scraped.`, []);
     }
   };
 
@@ -1014,7 +1041,7 @@ function StoppedGateCard({
    question is still open, hands the live form to the dock above the composer instead of drawing
    it inline. A one-line marker keeps the transcript honest about what was asked. */
 export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArgs, GateResult> = ({
-  toolCallId, args, result, status, addResult,
+  toolCallId, args, result, status, isError, addResult,
 }) => {
   const query = (args?.query || "").trim();
   const openAsk = useDockQuestion((s) => s.open);
@@ -1062,6 +1089,19 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
 
   // ── committed / frozen (a reloaded thread renders this) ──────────────────────
   if (result) {
+    /* Like the standalone scrape wizard, SDK `output-error` becomes a truthy result object.
+       It cannot be rendered as “Investigating on your connected data”: that promises work which
+       never started and hides the actual interruption. */
+    if (isError || result.error) {
+      return (
+        <div className="aui-scrape-card aui-scrape-card--err">
+          <XIcon className="size-4 shrink-0" />
+          <span className="min-w-0 flex-1">
+            {result.error || "The investigation setup was interrupted before it could open."}
+          </span>
+        </div>
+      );
+    }
     // STOPPED — the scrape ended without finishing. Nothing ran, and this says so plainly rather
     // than quietly investigating anyway. The button is the ONLY path from here, so the user is
     // never stuck with a dead card after pressing Stop.

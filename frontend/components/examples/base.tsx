@@ -134,10 +134,10 @@ const cotGroupBy = (part: PartState): readonly `group-${string}`[] => {
     // groupPartByType, which this app replaced with cotGroupBy.
     if (name === "web_scrape_config") return [];
     if (name === "investigation_scrape_config") return [];
-    // `draft_page` renders NOTHING inline — <PageDraftFooter/> draws its card once, after all of
-    // the message's text (a tool part otherwise renders where it was CALLED, which put the Export
-    // button above prose still telling the user to press it). Ungrouped so the null part adds no
-    // node at all, rather than a phantom entry inside the "N tool calls" collapse.
+    // `draft_page` renders only a live progress row inline; <PageDraftFooter/> draws its finished
+    // card once after all message text (otherwise the Export button can land above prose still
+    // telling the user to press it). Keep it ungrouped so that progress remains visible rather
+    // than buried in the "N tool calls" collapse.
     // `export_page` DOES render inline: it only ever fires on a turn the user opened by typing
     // "export it", so its card is that turn's whole content and belongs where it is.
     if (
@@ -388,7 +388,8 @@ const WebToolUIs: FC = () => {
     render: PageExportCard,
     display: "standalone",
   });
-  // like draft_page: nothing inline — <PageDraftFooter/> draws its card after the message text
+  // like draft_page: inline shows only live progress; <PageDraftFooter/> draws the finished card
+  // after the message text.
   useAssistantToolUI({
     toolName: "render_html",
     render: HtmlArtifactCard,
@@ -1082,10 +1083,8 @@ const AssistantMessage: FC = () => {
             }
           }}
         </MessagePrimitive.GroupedParts>
-        {/* The drafted-page card — ONE per message, AFTER all of its text. A tool part renders
-            where it was CALLED, which put the Export button in the middle of the answer, above
-            prose still telling the user to press it. Same aggregation shape as <MessageSources/>
-            below: the inline part renders null (PageDraftCard) and the card is emitted here. */}
+        {/* The finished drafted-page card appears ONCE per message, AFTER all text. Its inline
+            tool part is limited to live progress, so the Export button cannot interrupt prose. */}
         <PageDraftFooter />
         {/* the Grok-style favicon stack + "N sources" chip, after the timeline AND the
             answer text (both live inside GroupedParts), before the error + action bar */}

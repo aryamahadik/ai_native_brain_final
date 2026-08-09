@@ -67,6 +67,34 @@ print("<untrusted>")
     _check(bounded_meta["source_truncated"], "size-capped source was not marked truncated")
     _check("Source notice." in bounded, "size-capped source has no explicit in-document notice")
 
+    # A one-line/minified Markdown payload with dense HTML-reserved punctuation used to send the
+    # Markdown parser through repeated full-document binary-search retries.  It looked exactly like
+    # a frozen HTML generation turn even though no model was involved.  It must choose the linear
+    # safe fallback, remain a complete artifact, and preserve the hard storage byte contract.
+    dense = "# Dense source\n\n" + ("&<>" * 400_000)
+    dense_html, dense_meta = document.build_with_meta(
+        dense,
+        filename="dense.md",
+        max_source_chars=1_000_000,
+    )
+    _check(dense_meta["parser"] == "safe_fallback", "dense long line bypasses the expensive Markdown parser")
+    _check(dense_meta["source_truncated"], "dense long line is visibly source-capped")
+    _check(dense_html.rstrip().endswith("</html>"), "dense long line still produces complete HTML")
+    _check(len(dense_html.encode("utf-8")) <= document.MAX_OUTPUT_BYTES,
+           "dense long line still respects the artifact byte cap")
+
+    # Ordinary long documents should use the available artifact budget rather than stop at the
+    # old 240k source window.  This is intentionally below the output ceiling: it proves that a
+    # larger source is preserved when it fits, while the dense case above proves the hard cap.
+    spacious = ("## Retained section\n\nA readable paragraph with normal Markdown content.\n\n" * 6_000)
+    spacious_html, spacious_meta = document.build_with_meta(spacious, filename="spacious.md")
+    _check(spacious_meta["rendered_source_chars"] == len(spacious),
+           "ordinary long document is not stopped at the legacy 240k source cap")
+    _check(not spacious_meta["source_truncated"],
+           "ordinary long document stays complete when its artifact fits")
+    _check(len(spacious_html.encode("utf-8")) <= document.MAX_OUTPUT_BYTES,
+           "ordinary long document still respects the artifact byte cap")
+
     source = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
         "/Users/aryamahadik/Downloads/reviewinsightsONEFILE.md"
     )

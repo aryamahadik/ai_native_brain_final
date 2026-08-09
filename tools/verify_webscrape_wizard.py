@@ -14,6 +14,11 @@ violation between a *specific* chat scrape and the historical workspace result v
   scrape in the workspace; and
 * the result totals then contradicted the activity log for the actual run.
 
+It also covers the lifecycle boundary of that config-first turn: the route
+finishes immediately after emitting a deliberately parked ``input-available``
+tool part, so the client-side interrupted-tool repair must preserve that one
+human-owned tool rather than converting it to an error and erasing the wizard.
+
 The gate runs the real persisted-result helper against a fake KG and checks that an
 explicit id returns only that run, while a missing explicit id never falls back to
 the global history.  It also pins the browser-side config contract: direct wizard
@@ -25,6 +30,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -35,6 +41,9 @@ SERVER = ROOT / "server.py"
 ROUTE = ROOT / "frontend" / "app" / "api" / "aichat" / "route.ts"
 CARD = ROOT / "frontend" / "components" / "assistant-ui" / "scrape-config-card.tsx"
 PANEL = ROOT / "frontend" / "components" / "assistant-ui" / "side-panel.tsx"
+RUNTIME = ROOT / "frontend" / "components" / "runtime" / "demo-runtime-provider.tsx"
+PARKED_TOOL_DRIVER = ROOT / "tools" / "_verify_parked_tool_finalizer.mjs"
+MODEL_HISTORY_DRIVER = ROOT / "tools" / "_verify_model_history_sanitizer.mjs"
 
 PASS: list[str] = []
 FAIL: list[str] = []
@@ -264,6 +273,192 @@ def test_config_first_route() -> None:
     )
 
 
+def test_model_history_excludes_browser_owned_wizards() -> None:
+    """A completed local wizard must never become an unknown provider tool call.
+
+    The route deliberately gives its browser-owned setup cards a terminal local
+    receipt, so assistant-ui can save the form.  The next model turn must strip
+    that card *before* ``convertToModelMessages`` while preserving real provider
+    tools such as ``render_html`` and ``web_search``.
+    """
+    print("\n── model-history wizard sanitization ─────────────────────────────────")
+    src = ROUTE.read_text(encoding="utf-8")
+    helper_start = src.find("const BROWSER_OWNED_WIZARD_TOOLS")
+    helper_end = src.find("/** For a server-rendered attachment artifact", helper_start)
+    helper = src[helper_start:helper_end] if helper_start >= 0 and helper_end > helper_start else ""
+    check("browser-owned wizard sanitizer is present", bool(helper))
+    for tool_name in ("web_scrape_config", "investigation_scrape_config"):
+        check(
+            f"model history identifies {tool_name} as browser-owned UI",
+            tool_name in helper and "isBrowserOwnedWizardPart" in helper,
+        )
+    check(
+        "wizard-only assistant history gets a safe non-empty replacement",
+        '"[setup handled in chat UI]"' in helper,
+    )
+
+    normal_sanitize = src.find(": sanitizeForModel(messages)")
+    conversion = src.find("messages: await convertToModelMessages(modelMessages", normal_sanitize)
+    artifact_start = src.find("function compactAttachmentBodiesForArtifact(")
+    artifact_end = src.find("function lastUserText(", artifact_start)
+    artifact_helper = (
+        src[artifact_start:artifact_end]
+        if artifact_start >= 0 and artifact_end > artifact_start
+        else ""
+    )
+    check(
+        "normal chat history is sanitized before model-message conversion",
+        normal_sanitize >= 0 and conversion > normal_sanitize,
+    )
+    check(
+        "attachment-artifact history also passes through the wizard sanitizer",
+        "sanitizeForModel(messages)" in artifact_helper,
+    )
+
+    # Execute the exact route helper rather than an equivalent copy. This covers
+    # both AI SDK tool shapes and guards against a seemingly harmless refactor
+    # that leaves an empty assistant message or strips registered tools too.
+    try:
+        proc = subprocess.run(
+            ["node", str(MODEL_HISTORY_DRIVER), str(ROUTE)],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+    except Exception as exc:  # noqa: BLE001 -- this is a test receipt, not product code
+        check("model-history sanitizer executable driver runs", False, str(exc))
+        return
+    check(
+        "model-history sanitizer executable driver runs",
+        proc.returncode == 0,
+        (proc.stderr or proc.stdout).strip()[:500],
+    )
+    if proc.returncode != 0:
+        return
+    try:
+        receipt = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        check("model-history sanitizer executable driver returns JSON", False, str(exc))
+        return
+    if receipt.get("unsupported"):
+        check(
+            "model-history sanitizer executable driver supports route TypeScript",
+            False,
+            str(receipt["unsupported"]),
+        )
+        return
+    cases = receipt.get("cases") if isinstance(receipt.get("cases"), list) else []
+    check("model-history sanitizer executable driver returns cases", bool(cases), str(receipt)[:500])
+    for case in cases:
+        if not isinstance(case, dict):
+            check("model-history sanitizer emitted a valid case", False, repr(case))
+            continue
+        check(
+            f"model-history sanitizer execution: {case.get('name') or 'unnamed case'}",
+            case.get("pass") is True,
+            str(case.get("detail") or ""),
+        )
+
+
+def test_parked_wizard_survives_client_finalizer() -> None:
+    """The route intentionally finishes after publishing the config tool input.
+
+    That is *not* an interrupted provider tool call: the browser must keep the
+    ``input-available`` part alive until the person commits a choice with
+    ``addResult()``.  The generic post-stream cancel repair is still needed for
+    genuinely interrupted ``render_html`` / model tools, so this gate pins the
+    narrow exception rather than weakening the repair globally.
+    """
+    print("\n── parked wizard/client-finalizer contract ─────────────────────────")
+    src = RUNTIME.read_text(encoding="utf-8")
+    for tool_name in ("web_scrape_config", "investigation_scrape_config"):
+        check(
+            f"client finalizer declares {tool_name} as a parked interactive tool",
+            tool_name in src and "PARKED_INTERACTIVE_TOOL_NAMES" in src,
+        )
+
+    helper_start = src.find("function isIntentionallyParkedInteractiveTool(")
+    hook_start = src.find("function useBackendChatThreadRuntime()", helper_start)
+    helper = src[helper_start:hook_start] if helper_start >= 0 and hook_start > helper_start else ""
+    check("parked-tool predicate is present", bool(helper))
+    check(
+        "only a fully formed input-available config tool is protected",
+        'candidate.state !== "input-available"' in helper,
+    )
+    check(
+        "parked-tool predicate accepts both dynamic and static SDK tool shapes",
+        "candidate.toolName" in helper
+        and 'candidate.type.startsWith("tool-")' in helper
+        and 'candidate.type.slice("tool-".length)' in helper,
+    )
+
+    finalizer_start = src.find("chat.setMessages((messages) =>")
+    finalizer_end = src.find("const history = useBackendHistoryAdapter()", finalizer_start)
+    finalizer = (
+        src[finalizer_start:finalizer_end]
+        if finalizer_start >= 0 and finalizer_end > finalizer_start
+        else ""
+    )
+    exemption = finalizer.find("isIntentionallyParkedInteractiveTool(part)")
+    mutation = finalizer.find('state: "output-error"')
+    check(
+        "client finalizer checks parked-tool exemption before converting a call to output-error",
+        exemption >= 0 and mutation >= 0 and exemption < mutation,
+    )
+    check(
+        "generic interrupted tools still receive the truthful stopped error",
+        'errorText: "Stopped before this finished."' in finalizer,
+    )
+
+    # Execute the predicate extracted from the production TS source.  This catches the easy
+    # static-only regression where a guard names both tools in a comment/set but returns the wrong
+    # answer for an SDK representation.  AI SDK produces either `dynamic-tool + toolName` or a
+    # static `tool-<name>` part depending on message generics, so both must remain live; a streaming
+    # config call and a normal model tool must still be finalized as interrupted work.
+    try:
+        proc = subprocess.run(
+            ["node", str(PARKED_TOOL_DRIVER), str(RUNTIME)],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+            timeout=20,
+        )
+    except Exception as exc:  # noqa: BLE001 -- this is a test receipt, not product code
+        check("parked-tool predicate executable driver runs", False, str(exc))
+        return
+    check(
+        "parked-tool predicate executable driver runs",
+        proc.returncode == 0,
+        (proc.stderr or proc.stdout).strip()[:500],
+    )
+    if proc.returncode != 0:
+        return
+    try:
+        receipt = json.loads(proc.stdout)
+    except json.JSONDecodeError as exc:
+        check("parked-tool predicate executable driver returns JSON", False, str(exc))
+        return
+    if receipt.get("unsupported"):
+        check(
+            "parked-tool predicate executable driver supports runtime TypeScript",
+            False,
+            str(receipt["unsupported"]),
+        )
+        return
+    cases = receipt.get("cases") if isinstance(receipt.get("cases"), list) else []
+    check("parked-tool predicate executable driver returns cases", bool(cases), str(receipt)[:500])
+    for case in cases:
+        if not isinstance(case, dict):
+            check("parked-tool predicate emitted a valid case", False, repr(case))
+            continue
+        check(
+            f"parked predicate execution: {case.get('name') or 'unnamed case'}",
+            case.get("pass") is True,
+            str(case.get("detail") or ""),
+        )
+
+
 def test_direct_wizard_thread_scope() -> None:
     print("\n── direct wizard request contract ──────────────────────────────────────")
     src = CARD.read_text(encoding="utf-8")
@@ -338,6 +533,8 @@ def main() -> int:
     test_route_forwards_explicit_id(tree)
     test_status_never_reuses_global_for_explicit_id(tree)
     test_config_first_route()
+    test_model_history_excludes_browser_owned_wizards()
+    test_parked_wizard_survives_client_finalizer()
     test_direct_wizard_thread_scope()
     test_panel_refuses_global_fallback()
 

@@ -15,29 +15,31 @@ import { pathToFileURL } from "node:url";
 const routePath = process.argv[2];
 const src = fs.readFileSync(routePath, "utf8");
 
-const grab = (re) => {
-  const m = src.match(re);
-  if (!m) throw new Error(`not found in route.ts: ${re}`);
-  return m[0];
-};
-
-const extracted = [
-  grab(/^const STORAGE_ITEM_ID_RE =[\s\S]*?;$/m),
-  grab(/^function isStorageItemId\([\s\S]*?\n\}$/m),
-  grab(/^function normAttachName\([\s\S]*?\n\}$/m),
-  grab(/^function resolveAttachmentId\([\s\S]*?\n\}$/m),
-].join("\n");
+/* Pull the complete attachment-helper island rather than four individually-regexed functions.
+ *
+ * This is intentional: the regression covers the actual UIMessage transport shape as well as the
+ * filename resolver.  `lastAttachmentId` is allowed to grow a small internal helper, and this
+ * slice keeps that helper executable instead of silently testing an incomplete copy. */
+const start = src.indexOf("const ATTACHMENT_BLOCK");
+const end = src.indexOf("type AttachmentProfile", start);
+if (start < 0 || end < 0) {
+  throw new Error("could not locate the attachment helper island in route.ts");
+}
+const extracted = src.slice(start, end);
 
 const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "aichat-attach-")), "resolve.ts");
 fs.writeFileSync(
   tmp,
-  extracted + "\nexport { resolveAttachmentId, isStorageItemId, normAttachName };\n",
+  extracted + "\nexport { lastAttachmentId, listStoredAttachments, resolveAttachmentId, isStorageItemId, normAttachName, wantsArchitectureDiagram };\n",
 );
 
 let resolveAttachmentId;
 let isStorageItemId;
+let lastAttachmentId;
+let listStoredAttachments;
+let wantsArchitectureDiagram;
 try {
-  ({ resolveAttachmentId, isStorageItemId } = await import(pathToFileURL(tmp).href));
+  ({ resolveAttachmentId, isStorageItemId, lastAttachmentId, listStoredAttachments, wantsArchitectureDiagram } = await import(pathToFileURL(tmp).href));
 } catch (e) {
   console.log(JSON.stringify({ unsupported: `${e.code || e.name}: ${String(e.message).slice(0, 160)}` }));
   process.exit(0);
@@ -117,6 +119,68 @@ for (const [name, explicit, amb, cat, expect] of CASES) {
     pass,
     detail: pass ? undefined : `got ${JSON.stringify(got)}`,
   });
+}
+
+/* AI SDK UIMessage file parts use `url`, not assistant-ui's legacy `data` property.  The route
+ * receives UIMessage objects from the transport, so a `data`-only parser loses the stored source
+ * id before the attachment-artifact preflight can run.  That reopens the raw render_html timeout.
+ *
+ * `lastAttachmentId` also needs a text-envelope fallback for a reloaded/legacy message where the
+ * transport omitted its file part but the authenticated upload receipt remains in the envelope. */
+const guideId = "fil_1234abcdeffedcba";
+const guideName = "reviewinsightsONEFILE.md";
+const guideUrl = `http://localhost:8000/api/storage/item/${guideId}/download?inline=1`;
+const guideEnvelope = `<attachment id="${guideId}" name="${guideName}" type="text/markdown"># Guide</attachment>`;
+const urlOnly = [{
+  parts: [{ type: "file", url: guideUrl, mediaType: "text/markdown", filename: guideName }],
+}];
+const envelopeOnly = [{
+  parts: [{ type: "text", text: guideEnvelope }],
+}];
+const legacyData = [{
+  parts: [{ type: "file", data: guideUrl, mimeType: "text/markdown", filename: guideName }],
+}];
+
+const sameCatalog = (got, want) => JSON.stringify(got) === JSON.stringify(want);
+for (const [name, messages, expectedId, expectedCatalog] of [
+  [
+    "AI SDK FileUIPart.url resolves the selected attachment",
+    urlOnly,
+    guideId,
+    [{ id: guideId, name: guideName }],
+  ],
+  [
+    "attachment envelope id recovers a legacy/reloaded selected attachment",
+    envelopeOnly,
+    guideId,
+    [{ id: guideId, name: guideName }],
+  ],
+  [
+    "legacy assistant-ui FilePart.data remains supported",
+    legacyData,
+    guideId,
+    [{ id: guideId, name: guideName }],
+  ],
+]) {
+  const id = lastAttachmentId(messages);
+  const catalogResult = listStoredAttachments(messages);
+  const pass = id === expectedId && sameCatalog(catalogResult, expectedCatalog);
+  cases.push({
+    name,
+    pass,
+    detail: pass ? undefined : `id ${JSON.stringify(id)}; catalog ${JSON.stringify(catalogResult)}`,
+  });
+}
+
+/* The same direct renderer must recognise the wording from the reported failed diagram request.
+ * This is intentionally narrow: a typo alone does not turn a generic HTML/report request into an
+ * architecture SVG; a corroborating block/flow/diagram term is still required. */
+for (const [name, query, expect] of [
+  ["typo-tolerant architecture block diagram request", "can u make a beautiful archotacture block digram html", true],
+  ["generic HTML report is not mistaken for an architecture diagram", "make a beautiful HTML review report", false],
+]) {
+  const actual = wantsArchitectureDiagram(query);
+  cases.push({ name, pass: actual === expect, detail: actual === expect ? undefined : `got ${actual}` });
 }
 
 console.log(JSON.stringify({ cases }));

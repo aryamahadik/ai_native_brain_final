@@ -39,7 +39,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, UploadFile, File, Form, Body, Request, HTTPException, Depends
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 from dotenv import load_dotenv
@@ -1226,6 +1226,140 @@ class MessageCreate(BaseModel):
     attachment_ids: list[str] | None = None
 
 
+class WizardToolResultCreate(BaseModel):
+    """One browser-owned configuration result for an existing chat tool card.
+
+    This is deliberately not a general assistant-message editor.  The two wizard
+    tools below are emitted by our own deterministic chat route, and only their
+    terminal pending marker may be resolved by the browser.  Keeping the result
+    as an object matches AI SDK's ``tool-output-available`` payload shape and
+    prevents a raw JSON/string fragment from being spliced into a saved render
+    envelope.
+    """
+    tool_name: str = ""
+    tool_call_id: str = ""
+    result: dict = {}
+
+
+# Browser-owned config cards are intentionally terminal in the AI SDK stream: the route writes a
+# versioned pending output so assistant-ui persists the assistant message, then this endpoint
+# replaces that output once the person has chosen settings.  These are NOT provider tools and must
+# never become a generic "edit an assistant message" surface.
+_BROWSER_WIZARD_TOOL_NAMES = frozenset({"web_scrape_config", "investigation_scrape_config"})
+_BROWSER_WIZARD_CALL_ID_RE = re.compile(r"^call-[a-f0-9]{8}$")
+_BROWSER_WIZARD_RESULT_MAX_BYTES = 128 * 1024
+_BROWSER_WIZARD_SCAN_LIMIT = 16
+
+
+def _wizard_result_object(value):
+    """Return a bounded, JSON-safe copy of a browser result, else ``None``.
+
+    Pydantic confirms the outer shape, but JSON's non-finite floats and a giant
+    nested payload can still make an otherwise harmless UI retry inflate a chat
+    row/backup indefinitely.  Round-trip it through strict JSON once so the DB,
+    backup, and reloaded AI SDK envelope see the same portable object.
+    """
+    if not isinstance(value, dict):
+        return None
+    try:
+        packed = json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if len(packed.encode("utf-8")) > _BROWSER_WIZARD_RESULT_MAX_BYTES:
+        return None
+    try:
+        decoded = json.loads(packed)
+    except (TypeError, ValueError):
+        return None
+    return decoded if isinstance(decoded, dict) else None
+
+
+def _decode_aui_v6_assistant_render(value):
+    """Return the mutable persisted AI SDK v6 assistant envelope, or ``None``.
+
+    ``investigation`` is a schemaless column and ArcadeDB may hand it back as a
+    JSON string or object.  Do not accept a merely similar object: the browser
+    endpoint is allowed to touch only the format that the chat history adapter
+    will decode as a UIMessage, and only an assistant message inside it.
+    """
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(value, dict) or value.get("__aui") != "ai-sdk/v6":
+        return None
+    entry = value.get("entry")
+    if not isinstance(entry, dict) or entry.get("format") != "ai-sdk/v6":
+        return None
+    content = entry.get("content")
+    if not isinstance(content, dict) or content.get("role") != "assistant":
+        return None
+    if not isinstance(content.get("parts"), list):
+        return None
+    return value
+
+
+def _browser_wizard_tool_part_matches(part, tool_name, tool_call_id):
+    """Match only the two exact AI SDK v6 tool encodings we deliberately emit."""
+    if not isinstance(part, dict) or part.get("toolCallId") != tool_call_id:
+        return False
+    kind = part.get("type")
+    # Static tools are stored as `tool-<name>`; unknown/dynamic tools use an explicit name.
+    if kind == f"tool-{tool_name}":
+        return True
+    return kind == "dynamic-tool" and part.get("toolName") == tool_name
+
+
+def _browser_wizard_pending_sentinel(output, tool_name):
+    """The initial durable marker must be exact, not merely truthy or name-like."""
+    return output == {"pending": True, "kind": tool_name, "version": 1}
+
+
+def _patch_browser_wizard_tool_result(envelope, tool_name, tool_call_id, result):
+    """Replace one persisted wizard sentinel/result in place.
+
+    Returns ``(state, envelope)`` where state is one of ``updated``,
+    ``unchanged``, ``not_found``, ``ambiguous`` or ``not_wizard``.  A matching
+    tool may be updated again after its first resolution (the investigation gate
+    writes ``watching: true`` then later clears it), but the first write requires
+    the exact v1 sentinel so an arbitrary assistant tool cannot be adopted.
+    """
+    if not isinstance(envelope, dict):
+        return "not_wizard", envelope
+    entry = envelope.get("entry")
+    content = entry.get("content") if isinstance(entry, dict) else None
+    parts = content.get("parts") if isinstance(content, dict) else None
+    if not isinstance(parts, list):
+        return "not_wizard", envelope
+    matches = [
+        part for part in parts
+        if _browser_wizard_tool_part_matches(part, tool_name, tool_call_id)
+    ]
+    if not matches:
+        return "not_found", envelope
+    if len(matches) != 1:
+        return "ambiguous", envelope
+    part = matches[0]
+    if part.get("state") != "output-available":
+        return "not_wizard", envelope
+    previous = part.get("output")
+    # First resolution: only our exact route marker is eligible.  Later browser updates are
+    # allowed for the same already-resolved browser-owned call, but another malformed `pending`
+    # object is never silently treated as a completed result.
+    if _browser_wizard_pending_sentinel(previous, tool_name):
+        pass
+    elif isinstance(previous, dict) and not any(k in previous for k in ("pending", "kind", "version")):
+        pass
+    else:
+        return "not_wizard", envelope
+    if previous == result:
+        return "unchanged", envelope
+    part["state"] = "output-available"
+    part["output"] = result
+    return "updated", envelope
+
+
 class DeleteMessagesReq(BaseModel):
     ids: list[str] = []
 
@@ -1519,6 +1653,138 @@ def add_message(tid: str, req: MessageCreate):
         print("add_message failed:", e)
         return _err(e)
     return {"ok": True, "id": mid}
+
+
+@app.post("/api/chat/threads/{tid}/wizard-tool-result")
+def save_wizard_tool_result(tid: str, req: WizardToolResultCreate):
+    """Durably resolve one browser-owned scrape/config tool part in place.
+
+    The initial assistant turn is already persisted by the route's terminal v1
+    pending sentinel.  A button on the browser-owned card must therefore PATCH
+    that exact saved UIMessage, never append a second assistant message (which
+    would duplicate the card on reload and sever its original tool-call id).
+    ``not_found`` is an expected short race while the history adapter finishes
+    writing that marker; callers may retry it briefly, but cannot create one.
+    """
+    tool_name = (req.tool_name or "").strip()
+    tool_call_id = (req.tool_call_id or "").strip()
+    if tool_name not in _BROWSER_WIZARD_TOOL_NAMES:
+        return JSONResponse(status_code=422, content={"ok": False, "error": "invalid_tool_name"})
+    if not _BROWSER_WIZARD_CALL_ID_RE.fullmatch(tool_call_id):
+        return JSONResponse(status_code=422, content={"ok": False, "error": "invalid_tool_call_id"})
+    result = _wizard_result_object(req.result)
+    if result is None:
+        return JSONResponse(status_code=422, content={"ok": False, "error": "invalid_result"})
+    if not _thread_owned(tid):
+        # Same no-oracle convention as the chat message routes: do not disclose a private thread.
+        return JSONResponse(status_code=404, content={"ok": False, "error": "not_found"})
+
+    # This is deliberately a bounded receipt search, not a scan/rewrite of the whole conversation.
+    # `toolCallId` is an opaque random id generated by route.ts and has just passed the strict token
+    # check above, so a parameterised LIKE narrows to the one persisted assistant envelope without
+    # exposing a JSON-path query surface.
+    try:
+        rows = arcade_query(
+            "SELECT id, conversation_id, role, text, investigation, attachments, token_count, "
+            "agent_run, created_at, seq FROM chat_messages "
+            "WHERE conversation_id=:cid AND role='assistant' AND investigation LIKE :needle "
+            f"LIMIT {_BROWSER_WIZARD_SCAN_LIMIT}",
+            {"cid": tid, "needle": f"%{tool_call_id}%"},
+        ) or []
+    except Exception as exc:  # noqa: BLE001 -- database detail stays server-side
+        return _err(exc, where="wizard_tool_result_find")
+
+    matches = []
+    for row in rows:
+        envelope = _decode_aui_v6_assistant_render(row.get("investigation"))
+        if envelope is None:
+            continue
+        state, patched = _patch_browser_wizard_tool_result(
+            envelope, tool_name, tool_call_id, result,
+        )
+        if state in ("updated", "unchanged"):
+            matches.append((row, patched, state))
+        elif state == "ambiguous":
+            return JSONResponse(status_code=409, content={"ok": False, "error": "ambiguous_tool_call"})
+
+    # A caller cannot manufacture a missing marker.  This makes a reload race recoverable without
+    # reopening the old duplicate-message failure mode, and rejects an id from another thread/tool.
+    if not matches:
+        return JSONResponse(status_code=404, content={"ok": False, "error": "not_found"})
+    if len(matches) != 1:
+        return JSONResponse(status_code=409, content={"ok": False, "error": "ambiguous_tool_call"})
+
+    row, envelope, state = matches[0]
+    message_id = str(row.get("id") or "")
+    if not message_id:
+        return JSONResponse(status_code=404, content={"ok": False, "error": "not_found"})
+    if state == "unchanged":
+        return {
+            "ok": True, "id": message_id, "message_id": message_id,
+            "tool_name": tool_name, "tool_call_id": tool_call_id, "updated": False,
+        }
+
+    try:
+        packed = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+    except (TypeError, ValueError, OverflowError):
+        return JSONResponse(status_code=422, content={"ok": False, "error": "invalid_result"})
+    if len(packed.encode("utf-8")) > 512 * 1024:
+        return JSONResponse(status_code=422, content={"ok": False, "error": "result_too_large"})
+
+    stamp = now_iso()
+    try:
+        # UPDATE ONLY the existing row and preserve every other render/message field.  There is no
+        # INSERT/UPSERT in this endpoint by design: an absent marker is always not_found above.
+        arcade_command(
+            "UPDATE chat_messages SET investigation=:inv, updated_at=:u "
+            "WHERE id=:mid AND conversation_id=:cid",
+            {"inv": packed, "u": stamp, "mid": message_id, "cid": tid},
+        )
+    except Exception as exc:  # noqa: BLE001 -- no partial backup is written if DB update failed
+        return _err(exc, where="wizard_tool_result_update")
+
+    # The JSONL entry is last-write-wins by message id during restoration.  Mirror the COMPLETE
+    # existing row with only its render payload changed; a DB wipe can then restore the committed
+    # wizard card rather than the stale sentinel.  `_append_backup` itself no-ops for workspace DBs.
+    attachments = row.get("attachments")
+    if not isinstance(attachments, str):
+        try:
+            attachments = json.dumps(attachments or [])
+        except (TypeError, ValueError):
+            attachments = "[]"
+    agent_run = row.get("agent_run")
+    if agent_run is not None and not isinstance(agent_run, str):
+        try:
+            agent_run = json.dumps(agent_run)
+        except (TypeError, ValueError):
+            agent_run = None
+    _append_backup(CHAT_MSG_LOG, {
+        "id": message_id, "conversation_id": tid, "role": "assistant",
+        "text": row.get("text") or "", "token_count": row.get("token_count") or 0,
+        "attachments": attachments, "created_at": row.get("created_at") or stamp,
+        "updated_at": stamp, "seq": row.get("seq") or 0,
+        "investigation": packed, "agent_run": agent_run,
+    })
+
+    # Touch the thread with the SAME timestamp as the patched card, then mirror that timestamp to
+    # its backup record when the conversation row still exists.  Do not recreate a deleted/drifted
+    # conversation here: this endpoint is a patch, never an implicit thread-create operation.
+    try:
+        conv = arcade_query(
+            "SELECT title, created_at FROM chat_conversations WHERE id=:cid LIMIT 1", {"cid": tid},
+        ) or []
+        if conv:
+            arcade_command("UPDATE chat_conversations SET updated_at=:u WHERE id=:cid",
+                           {"u": stamp, "cid": tid})
+            _backup_conv(tid, conv[0].get("title") or "New chat",
+                         conv[0].get("created_at") or stamp, stamp)
+    except Exception as exc:  # noqa: BLE001 -- message write is already durable; log timestamp drift
+        print(f"[chat] wizard tool result thread touch failed: {type(exc).__name__}: {exc}")
+
+    return {
+        "ok": True, "id": message_id, "message_id": message_id,
+        "tool_name": tool_name, "tool_call_id": tool_call_id, "updated": True,
+    }
 
 
 @app.patch("/api/chat/threads/{tid}")

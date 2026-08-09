@@ -2192,6 +2192,16 @@ run returns an honest not-found response. Only callers that name no run at all
 may use the historical aggregate. The regression gate is
 `python3 -m tools.verify_webscrape_wizard`.
 
+**Parked-wizard lifecycle (2026-08-09):** `web_scrape_config` and
+`investigation_scrape_config` are intentional, browser-owned `input-available`
+tool calls. Their route stream finishes immediately so the composer is usable
+while the docked form gathers pages, depth, source mode, and extraction options;
+the form later calls `addResult()`. The generic cancelled-tool finalizer must
+preserve only those exact fully formed tool states (in either AI SDK dynamic or
+static representation), while still finalising an `input-streaming`/ordinary
+tool as an honest stopped error. A transport `output-error` must render as an
+error, never as a fake “Scraping…”/“Investigating…” success summary.
+
 `brain.purge_scrape` is the inverse write path for one `scrape_id`. It removes
 only that receipt's raw/clean records, triples, facts, graph edges, signal nodes,
 and scrape-only orphan entities; shared canonical entities/topics remain. Its CLI
@@ -2830,6 +2840,12 @@ still writing” failure: the renderer/storage/iframe could not begin until the 
 plus parse validation (never by a regex over the 120k-capped model copy). A document (`.md`, text,
 Word, PDF, slides, etc.) bypasses the model entirely: the route immediately emits a real
 `build_document` tool part, then calls `POST /api/insights/document` → `insights/document.py`.
+The route accepts both assistant-ui's legacy file `data` shape and AI SDK `FileUIPart.url` shape
+(with the stored attachment-envelope id as a reload fallback). That transport detail is a hard
+reliability boundary: treating a visible `url` attachment as if it had no id bypassed this direct
+path and reopened the giant raw-HTML model call. Architecture/diagram intent allows small bounded
+typos such as “archotacture block digram,” while still requiring corroborating diagram/block/flow
+terms.
 An explicit architecture / block / flow diagram request emits `build_diagram` first and calls
 `POST /api/insights/diagram` → `insights/diagram.py`, which derives safe labelled SVG blocks and
 layer flow from source headings and stages. The dot-matrix therefore appears before any renderer
@@ -2847,13 +2863,17 @@ assets, and create one bounded self-contained artifact. In artifact turns, attac
 model context collapse to `[attached: filename]`: full source stays server-side, cannot consume the
 prompt budget, and is never treated as tool instructions. The document renderer keeps headings,
 TOC, tables, code, quotations, responsive light/dark treatment and an explicit source-cap notice;
-the generic data renderer profiles every record then bounds only displayed schema/category/sample
+it reads up to 1.2M source characters before the 1.8MB artifact ceiling decides what can be shown,
+rather than applying a small prompt-like context limit. The generic data renderer profiles every
+record then bounds only displayed schema/category/sample
 detail. Rated corpora retain the specialised evidence/report pipeline. Artifact revisions use a
 stable thread+attachment draft key, not a prior tool-call id, so revisions update the same preview.
 
-The card treats `build_document` and `build_diagram` like `build_report`/`render_html`, reports a visible retryable
-preview-fetch error, and changes its dot-matrix label from actual argument bytes to “saving and
-validating” once server-side rendering begins—no frozen byte counter. Coverage:
+The card shows an immediate truthful “Preparing” dot-matrix state before a provider tool exists,
+then binds the row to the actual artifact tool call. It shows real streamed argument bytes only
+when bytes are arriving, elapsed time throughout, and explicit Prepare → Write/Render → Validate
+stages; server-derived documents never pretend a model is writing source bytes. It reports a
+visible retryable preview-fetch error rather than a permanent spinner. Coverage:
 `python3 -m tools.verify_document_artifact`, `verify_generic_artifact`,
 `verify_attachment_artifact_pipeline`, `verify_attachment_artifact_endpoints`,
 `verify_diagram_artifact`, and

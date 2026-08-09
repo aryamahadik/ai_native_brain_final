@@ -34,8 +34,10 @@ family shares one shape: a failure that renders as a success, or as four words w
          Design 2 had the model compute and write the numbers itself: correct, but still 15 KB into
          one tool argument, MEASURED at 390s / 659s / 906s.
   G16    The model passed attachment_id = the DISPLAY filename → "that attachment was not found"
-         forever, then fell back to inventing HTML from truncated chat text.  resolveAttachmentId
-         maps a filename onto fil_… (or ambient) before the insights API is called; EXECUTED.
+         forever, then fell back to inventing HTML from truncated chat text.  A second transport
+         regression used the AI SDK's FileUIPart.url while our route only read legacy `.data`, so
+         the attachment id disappeared before preflight and reopened the same raw-HTML timeout.
+         The executable helper test pins filename, URL, and envelope-id recovery.
   G10    The dependency audit, so a fixed tree stays fixed.
 
 INTERPRETER.  G8's backend half imports `chat_files`/`chat_artifacts`, which live in the SERVER's
@@ -508,7 +510,7 @@ def g15_insight_pipeline(src: str) -> None:
     # ── G16: a DISPLAY filename must never be forwarded as attachment_id ─────────────────────────
     # Measured failure: analyze_data({attachment_id: "Web scrape · jiffy shirts.json"}) →
     # "that attachment was not found" ×N → model invents HTML from truncated chat text → timeout.
-    print("\nG16 — filename-as-attachment_id resolves to fil_…")
+    print("\nG16 — attachment ids survive filename, UIMessage URL, and reload transport")
     ok("resolveAttachmentId exists", "function resolveAttachmentId(" in src)
     ok("storage ids are recognised as fil_+hex", "STORAGE_ITEM_ID_RE" in src and "fil_" in src)
     ok("the turn builds an id↔name catalog",
@@ -608,13 +610,13 @@ def g15_insight_pipeline(src: str) -> None:
        and "detractors_matching_no_theme" in ana)
 
 def g13_generating_indicator() -> None:
-    """The 'it is still writing' row during a long render_html / draft_page.
+    """An HTML artifact must visibly progress before, during, and after its tool call.
 
-    The model writes a document into a TOOL ARGUMENT, which emits no reasoning and no text — so
-    every surface the user watches goes still for minutes and the turn reads as frozen. Two things
-    have to hold: the indicator must be REACHABLE, and it must be able to prove it is alive.
+    The failure screenshot has two distinct gaps: a provider can reason before it has emitted a
+    native tool part, and a renderer can work after the argument has stopped changing. The UI must
+    cover both without making up byte movement or fake completion percentages.
     """
-    print("\nG13 — a document being written never reads as frozen")
+    print("\nG13 — HTML artifact generation never reads as frozen")
     p = os.path.join(ROOT, "frontend", "components", "assistant-ui", "page-draft-card.tsx")
     if not os.path.exists(p):
         return skip("generating indicator", "page-draft-card.tsx not found")
@@ -624,35 +626,43 @@ def g13_generating_indicator() -> None:
     for tool in ("render_html", "draft_page", "build_report", "build_document", "build_diagram"):
         ok(f"{tool} is registered as a document tool", re.search(rf"\b{tool}:\s*\{{\s*verb", src) is not None)
 
-    # ORDERING. `last` needs a tool part carrying a toolCallId; the "is it working" answer must not
-    # depend on that having arrived, or every window before it resolves is dead air.
-    i_gen = src.find("if (running && showGen && generating)")
-    i_last = src.find("if (!last) return null;")
-    ok("the running indicator has its own branch", i_gen >= 0)
-    ok(
-        "it is answered BEFORE the `!last` early return",
-        i_gen >= 0 and i_last >= 0 and i_gen < i_last,
-        "the indicator sits below the early return and can be swallowed by it",
-    )
-    # …and the finished card must still be held back mid-turn (that is a separate, real constraint).
+    # REACHABILITY. The live row belongs to the active tool part, rather than a footer that only
+    # sees it after grouped-part rendering. The pre-tool sentinel covers the provider's silent gap.
+    ok("the live tool part renders artifact progress directly",
+       "function ArtifactToolProgress" in src and "<ArtifactGenerationRow" in src)
+    ok("both HTML and page tools use the live progress renderer",
+       "HtmlArtifactCard: ToolCallMessagePartComponent = ArtifactToolProgress" in src
+       and "PageDraftCard: ToolCallMessagePartComponent = ArtifactToolProgress" in src)
+    ok("there is no delayed footer spinner", "GEN_DELAY_MS" not in src and "useSettledDelay" not in src)
+    ok("a pre-tool intent sentinel closes the provider gap",
+       "ArtifactIntentIndicator" in src and "ARTIFACT_INTENT_RX" in src)
+    i_intent, i_last = src.find("const intent = <ArtifactIntentIndicator />"), src.find("if (!last) return intent;")
+    ok("the pre-tool sentinel survives the footer's no-card branch",
+       i_intent >= 0 and i_last >= 0 and i_intent < i_last)
+    # The final preview card must still be held back mid-turn (a separate, real constraint).
     ok(
         "the finished card is still withheld while running",
-        re.search(r"if \(running\) return null;", src) is not None,
+        re.search(r"if \(running\) return intent;", src) is not None,
     )
 
-    # LIVENESS. A label that never changes cannot be told from a hang.
+    # LIVENESS. A CSS loop alone cannot be distinguished from a dead renderer: this card has a
+    # real elapsed heartbeat and reports exact argument bytes only while those bytes are arriving.
     ok("the indicator takes a live size", re.search(r"chars:\s*number", src) is not None)
     ok(
         "the size comes from the streaming argument, not a timer",
-        re.search(r"chars:\s*String\(p\.argsText[^)]*\)\.length", src) is not None,
+        "const chars = argsText.length" in src,
         "argsText is what grows on every tool-input-delta",
     )
     ok("the size is rendered", re.search(r"sizeLabel\(chars\)", src) is not None)
-    ok("it degrades to words before the first byte", re.search(r"chars\s*>\s*0\s*\?", src) is not None)
-    ok("a stalled argument switches to an honest save/validation phase",
-       "useGenerationPhase" in src
-       and "saving and validating the artifact" in src
-       and "GEN_SAVE_AFTER_MS" in src)
+    ok("the card visibly heartbeats while active",
+       "window.setInterval" in src and "elapsedLabel(elapsedSeconds)" in src)
+    ok("the progress has prepare/write-render/validate phases",
+       "ArtifactGenerationPhase" in src
+       and '"preparing" | "writing" | "rendering" | "validating"' in src)
+    ok("a quiet argument switches to honest render/validation language",
+       "Rendering the preview" in src and "Saving and validating the artifact" in src)
+    ok("the pre-tool state never invents a later phase",
+       'intentOnly ? "preparing"' in src and "Waiting for the artifact renderer to start" in src)
     ok("a missing preview fetch is visible and retryable",
        "previewErr" in src and "Try preview" in src)
 

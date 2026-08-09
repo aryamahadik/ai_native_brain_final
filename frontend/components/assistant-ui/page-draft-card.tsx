@@ -22,7 +22,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FC } from "react";
-import { useAuiState, type ToolCallMessagePartComponent } from "@assistant-ui/react";
+import {
+  useAuiState,
+  type ToolCallMessagePartComponent,
+  type ToolCallMessagePartProps,
+} from "@assistant-ui/react";
 import { CodeIcon, FileTextIcon, Loader2Icon, ExternalLinkIcon, CheckIcon, DownloadIcon } from "lucide-react";
 import { exportPageMarkdown, exportPageHtml, exportPagePdf } from "@/lib/pageExport";
 
@@ -86,11 +90,9 @@ const OpenPageLink: FC<{ id: string }> = ({ id }) => (
  * of the answer — the model says "let me draft a page", the card appears, then it writes its summary
  * BELOW the card. So the Export button sat above prose that was still telling you to press it.
  *
- * So the inline tool part renders NOTHING and the card is drawn once, after all of the message's
- * text, by `PageDraftFooter`. Exactly how `MessageSources` already works in this file's sibling:
- * individual `source` parts render null and one aggregated chip is emitted at the end of the
- * message. During streaming the footer still shows "Writing the page…" the moment the tool call
- * appears, so nothing is lost by moving it — it just lands where the answer ends. */
+ * So the inline tool part renders only its live generation row while it is running. The finished
+ * card is still drawn once, after all of the message's text, by `PageDraftFooter`. This preserves
+ * the conclusion-card placement while giving long artifact work an immediate, tool-bound signal. */
 
 type DraftResult = {
   ok?: boolean;
@@ -538,13 +540,6 @@ const HtmlArtifactBody = ({ toolCallId, result, status, autoOpen }: CardProps) =
   );
 };
 
-export const HtmlArtifactCard: ToolCallMessagePartComponent = () => null;
-
-/** The inline tool part — deliberately renders nothing; `PageDraftFooter` draws the card at the end
- *  of the message instead (see the note above). Still REGISTERED, because without a registration the
- *  part falls through to `ToolFallback` and shows a raw "Called draft_page tool" box. */
-export const PageDraftCard: ToolCallMessagePartComponent = () => null;
-
 /* ── THE "IT IS STILL WORKING" INDICATOR ────────────────────────────────────────────────────────
  *
  * THE DEAD AIR, AND WHY IT IS STRUCTURAL. When the model writes a document it does not write it into
@@ -580,91 +575,233 @@ const GENERATING: Record<string, { verb: string; detail: string; serverSide?: bo
   draft_page: { verb: "Writing the page", detail: "drafting the content" },
 };
 
-/* Show it only once the wait is real. A document that finishes in 300ms would otherwise flash a
- * spinner and vanish, which reads as a glitch rather than as progress — and the complaint being
- * fixed is about LONG waits. Below the threshold the user perceives no gap, so there is nothing to
- * explain; above it, the indicator is already on screen by the time they start to wonder. */
-const GEN_DELAY_MS = 450;
-
-function useSettledDelay(active: boolean, ms: number): boolean {
-  const [shown, setShown] = useState(false);
-  useEffect(() => {
-    if (!active) {
-      setShown(false);
-      return undefined;
-    }
-    const t = window.setTimeout(() => setShown(true), ms);
-    return () => window.clearTimeout(t);
-  }, [active, ms]);
-  return shown;
-}
-
-/* Drawn with the SAME primitive as the rest of the timeline. The first version used a spinner and a
-   bespoke shimmer, which was the only indicator in the chat that looked like that — every other live
-   row (the tool group's header, a running web search, a reasoning block) is a DotMatrix, so a
-   generating document read as a foreign element wedged into a coherent sequence.
-   `streaming` is the right state of the twenty: the model is emitting the document token by token,
-   which is exactly what that pattern depicts. */
 /** How much of the document has arrived. Rendered from the part's own `argsText`, which the AI-SDK
  *  converter grows on every `tool-input-delta`, so this is the real payload — not a simulated bar. */
 function sizeLabel(chars: number): string {
   return chars < 1024 ? `${chars} characters` : `${(chars / 1024).toFixed(1)} KB`;
 }
 
-/* ⚠️ A STATIC LABEL CANNOT PROVE IT IS ALIVE. The first version read "Building the page — writing
-   the document…" and never changed for the whole wait. A sentence that has not moved in two minutes
-   is indistinguishable from a sentence belonging to a hung request — which is exactly the report:
-   "its dot matrix is looking like it has been freeze". A dot animation is not enough either, because
-   a CSS animation keeps running on a dead tab.
-   So the row shows a NUMBER that comes from the payload itself and ticks with every delta. If input
-   closes and that number stops, the label changes to the separate save/validation phase instead of
-   pretending the model is still writing — and for the first time the two look different. */
-const GeneratingIndicator: FC<{
-  verb: string;
-  detail: string;
-  serverSide?: boolean;
-  chars: number;
-  phase: "writing" | "saving";
-}> = ({
-  verb,
-  detail,
-  serverSide,
-  chars,
-  phase,
-}) => (
-  <div className="aui-gen" role="status" aria-live="polite">
-    <DotMatrix state="streaming" aria-hidden className="aui-gen-dm size-4 shrink-0" />
-    {/* The label carries a slow shimmer of its own, so the row still reads as alive if the dots are
-        ever suppressed; `prefers-reduced-motion` stops both and leaves the words, which are a
-        complete answer on their own. */}
-    <span className="aui-gen-label">
-      {phase === "saving"
-        ? `${verb} — saving and validating the artifact…`
-        : `${verb} — ${serverSide ? detail : chars > 0 ? `${sizeLabel(chars)} written` : detail}…`}
-    </span>
-  </div>
-);
+type ArtifactGenerationPhase = "preparing" | "writing" | "rendering" | "validating";
 
-/* A native tool call has two visibly different phases but only one assistant-ui `running` status:
- * the model streams its JSON argument, then the server reads/renders/stores the artifact.  During
- * the second phase `argsText` correctly stops changing, but the old UI kept saying "N characters
- * written", which looked exactly like a frozen dot matrix.  A short quiet period means it has
- * switched to durable work, so name that work truthfully instead of pretending bytes are moving.
+type ArtifactActivity = {
+  phase: ArtifactGenerationPhase;
+  elapsedSeconds: number;
+  chars: number;
+};
+
+const ARTIFACT_PHASES: Record<ArtifactGenerationPhase, { label: string; dot: "connecting" | "streaming" | "syncing" | "loading" }> = {
+  preparing: { label: "Prepare", dot: "connecting" },
+  writing: { label: "Write", dot: "streaming" },
+  rendering: { label: "Render", dot: "syncing" },
+  validating: { label: "Validate", dot: "loading" },
+};
+
+function elapsedLabel(seconds: number): string {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `${minutes}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+/**
+ * A CSS animation alone cannot prove that a request still has a living owner: it keeps animating
+ * even if the renderer has crashed. This hook gives the row a real, visible heartbeat and changes
+ * language only when the tool's own streamed argument makes that change defensible.
+ *
+ * - raw `render_html` / `draft_page`: bytes in `argsText` mean the model is writing;
+ * - source-derived artifacts: the direct route has already handed the source to the server, so it
+ *   advances from prepare to render instead of claiming that the model is typing it;
+ * - a quiet raw argument becomes "rendering" then "validating", never a stale byte counter.
  */
-const GEN_SAVE_AFTER_MS = 1_200;
-function useGenerationPhase(active: boolean, chars: number): "writing" | "saving" {
-  const [phase, setPhase] = useState<"writing" | "saving">("writing");
+function useArtifactActivity({
+  active,
+  activityKey,
+  chars,
+  serverSide,
+}: {
+  active: boolean;
+  activityKey: string;
+  chars: number;
+  serverSide?: boolean;
+}): ArtifactActivity {
+  const startedAt = useRef<number | null>(null);
+  const lastProgressAt = useRef<number | null>(null);
+  const lastChars = useRef(chars);
+  const [now, setNow] = useState(0);
+
   useEffect(() => {
     if (!active) {
-      setPhase("writing");
+      startedAt.current = null;
+      lastProgressAt.current = null;
+      lastChars.current = chars;
+      setNow(0);
       return undefined;
     }
-    setPhase("writing");
-    const timer = window.setTimeout(() => setPhase("saving"), GEN_SAVE_AFTER_MS);
-    return () => window.clearTimeout(timer);
+    const stamp = Date.now();
+    startedAt.current = stamp;
+    lastProgressAt.current = stamp;
+    lastChars.current = chars;
+    setNow(stamp);
+    const timer = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(timer);
+  }, [active, activityKey]);
+
+  useEffect(() => {
+    if (!active || chars === lastChars.current) return;
+    lastChars.current = chars;
+    const stamp = Date.now();
+    lastProgressAt.current = stamp;
+    setNow(stamp);
   }, [active, chars]);
-  return phase;
+
+  const started = startedAt.current ?? now;
+  const progressed = lastProgressAt.current ?? started;
+  const elapsedSeconds = started && now ? Math.max(0, Math.floor((now - started) / 1_000)) : 0;
+  const quietFor = progressed && now ? Math.max(0, now - progressed) : 0;
+  let phase: ArtifactGenerationPhase;
+  if (serverSide) {
+    phase = elapsedSeconds === 0 ? "preparing" : elapsedSeconds < 4 ? "rendering" : "validating";
+  } else if (chars === 0) {
+    phase = "preparing";
+  } else if (quietFor < 1_500) {
+    phase = "writing";
+  } else if (quietFor < 4_000) {
+    phase = "rendering";
+  } else {
+    phase = "validating";
+  }
+  return { phase, elapsedSeconds, chars };
 }
+
+function ArtifactGenerationRow({
+  toolCallId,
+  toolName,
+  argsText = "",
+  intentOnly = false,
+}: {
+  toolCallId: string;
+  toolName?: string;
+  argsText?: string;
+  /** There is an explicit HTML request but the provider has not produced a tool part yet. */
+  intentOnly?: boolean;
+}) {
+  const config = toolName ? GENERATING[toolName] : undefined;
+  const verb = config?.verb || "Preparing the HTML artifact";
+  const chars = argsText.length;
+  const activity = useArtifactActivity({
+    active: true,
+    activityKey: toolCallId,
+    chars,
+    serverSide: intentOnly || config?.serverSide,
+  });
+  // Before a tool exists we know only that the request is waiting to enter the renderer. Do not
+  // paint fabricated render/validate milestones just because the provider is taking a long time.
+  const phase = intentOnly ? "preparing" : activity.phase;
+  const { elapsedSeconds } = activity;
+  const phaseInfo = ARTIFACT_PHASES[phase];
+  const stages = config?.serverSide || intentOnly
+    ? ["Prepare", "Render", "Validate"]
+    : ["Prepare", "Write", "Validate"];
+  const phaseStage = phase === "preparing" ? 0 : phase === "writing" || phase === "rendering" ? 1 : 2;
+  const statusText = intentOnly
+    ? "Waiting for the artifact renderer to start"
+    : phase === "writing"
+      ? `${chars > 0 ? `${sizeLabel(chars)} received` : config?.detail || "receiving the document"}`
+      : phase === "rendering"
+        ? config?.serverSide ? "Rendering the complete source" : "Rendering the preview"
+        : phase === "validating"
+          ? "Saving and validating the artifact"
+          : config?.detail || "Starting the artifact renderer";
+
+  return (
+    <div
+      data-slot="artifact-generation-progress"
+      data-phase={phase}
+      className="aui-gen aui-gen--artifact"
+      role="status"
+      aria-live="polite"
+    >
+      <DotMatrix
+        state={phaseInfo.dot}
+        label={`${verb}: ${statusText}`}
+        className="aui-gen-dm aui-gen-dm--artifact size-4 shrink-0"
+      />
+      <div className="aui-gen-copy">
+        <div className="aui-gen-topline">
+          <span className="aui-gen-label">{verb}</span>
+          <span className="aui-gen-elapsed" aria-hidden>{elapsedLabel(elapsedSeconds)}</span>
+        </div>
+        <div className="aui-gen-detail">{statusText}</div>
+        <div className="aui-gen-stages" aria-hidden>
+          {stages.map((stage, index) => (
+            <span
+              key={stage}
+              className={cn(
+                "aui-gen-stage",
+                index < phaseStage && "is-complete",
+                index === phaseStage && "is-active",
+              )}
+            >
+              {stage}
+            </span>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Does the user explicitly expect a rendered artifact, rather than an HTML explanation/code sample? */
+const ARTIFACT_INTENT_RX = /(?:\b(?:generate|gen(?:erate)?|create|make|build|design|render|convert|turn|visuali[sz]e)\b[^\n]{0,100}\b(?:html|web\s*(?:page|site)?|artifact|dashboard|diagram|flowchart|architecture)\b|\b(?:html|web\s*(?:page|site)?|artifact|dashboard|diagram|flowchart|architecture)\b[^\n]{0,100}\b(?:generate|gen(?:erate)?|create|make|build|design|render|convert|turn|visuali[sz]e)\b|\b(?:beautiful|interactive|polished|comprehensive)\s+(?:html|web\s*(?:page|site)?|artifact|dashboard|diagram)\b)/i;
+
+function textFromMessage(message: any): string { // eslint-disable-line @typescript-eslint/no-explicit-any
+  const parts = message?.content || message?.parts || [];
+  return parts
+    .filter((part: any) => part?.type === "text" && typeof part.text === "string") // eslint-disable-line @typescript-eslint/no-explicit-any
+    .map((part: any) => part.text) // eslint-disable-line @typescript-eslint/no-explicit-any
+    .join(" ");
+}
+
+/**
+ * Shows the first truthful state immediately when a person explicitly asked for HTML but a provider
+ * is still thinking before it emits a tool-call. Once the actual artifact part arrives this hides,
+ * handing off to that part's richer row. This is what closes the screenshot's "reasoning ended and
+ * now the page is frozen" gap without pretending a page is already being written.
+ */
+export const ArtifactIntentIndicator: FC = () => {
+  const running = useAuiState((s: any) => s.message?.status?.type === "running"); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const parts = useAuiState((s: any) => s.message?.parts || []); // eslint-disable-line @typescript-eslint/no-explicit-any
+  const request = useAuiState((s: any) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const messages = s.thread?.messages || [];
+    const before = Math.min(Number(s.message?.index ?? messages.length), messages.length);
+    for (let i = before - 1; i >= 0; i--) {
+      if (messages[i]?.role === "user") return textFromMessage(messages[i]);
+    }
+    return "";
+  });
+  const hasArtifactTool = parts.some(
+    (part: any) => part?.type === "tool-call" && Boolean(GENERATING[part.toolName]), // eslint-disable-line @typescript-eslint/no-explicit-any
+  );
+
+  if (!running || hasArtifactTool || !ARTIFACT_INTENT_RX.test(request)) return null;
+  return <ArtifactGenerationRow toolCallId="artifact-intent" intentOnly />;
+};
+
+function ArtifactToolProgress({
+  toolCallId,
+  toolName,
+  argsText,
+  result,
+  status,
+}: ToolCallMessagePartProps) {
+  if (!GENERATING[toolName] || result !== undefined || status.type !== "running") return null;
+  return <ArtifactGenerationRow toolCallId={toolCallId} toolName={toolName} argsText={argsText} />;
+}
+
+/* The live row belongs to the TOOL PART, not the message footer. That makes it appear as soon as
+ * the route emits `tool-input-start` — before a backend renderer or a large native argument can
+ * leave a dead-looking gap. The footer still owns the final preview card so it remains last. */
+export const HtmlArtifactCard: ToolCallMessagePartComponent = ArtifactToolProgress;
+export const PageDraftCard: ToolCallMessagePartComponent = ArtifactToolProgress;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 /** The drafted-page card, rendered ONCE per message after all of its text.
@@ -701,62 +838,33 @@ export const PageDraftFooter: FC = () => {
     return page ? { part: page, html: false } : null;
   }, [parts]);
 
-  /* WHICH DOCUMENT IS BEING WRITTEN RIGHT NOW — the newest generating call that has not produced a
-     result yet. Read from the parts rather than from `last`, because `last` resolves the card to
-     SHOW (where html deliberately outranks a page draft) while this answers a different question:
-     what is the model busy with at this moment. In a turn that drafts a page and then renders it,
-     those are two different calls, and the label has to follow the live one. */
-  const generating = useMemo(() => {
-    const list: any[] = parts ?? [];
-    for (let i = list.length - 1; i >= 0; i--) {
-      const p = list[i];
-      if (p?.type !== "tool-call") continue;
-      const g = GENERATING[p.toolName as string];
-      // `argsText` is the raw tool-call argument as it streams in — the converter appends to it on
-      // every `tool-input-delta`, so its length IS the document written so far.
-      if (g && !p.result) return { ...g, chars: String(p.argsText ?? "").length };
-    }
-    return null;
-  }, [parts]);
-  // Hooks must run on every render, so this sits above the early return rather than inside the
-  // `running` branch below.
-  const showGen = useSettledDelay(!!running && !!generating, GEN_DELAY_MS);
-  const generationPhase = useGenerationPhase(!!running && !!generating, generating?.chars ?? 0);
   // Latched, never reset: "this instance was mounted while the turn was still going".
   const sawRunning = useRef(false);
   if (running) sawRunning.current = true;
 
-  /* ⚠️ THE "IS IT STILL WORKING" ANSWER MUST COME FIRST, ABOVE the `!last` return.
-     It used to sit below it, so the indicator could only ever appear once `last` had resolved — and
-     `last` requires a tool-call part carrying a `toolCallId`. Every window where the model is
-     demonstrably busy but that part has not materialised yet resolved to `return null`: dead air,
-     which is the reported symptom. The two questions are independent — "what card do I eventually
-     show" and "is something happening right now" — and only the second one is urgent, so it is
-     answered first and does not depend on the first having an answer. */
-  if (running && showGen && generating) {
-    return <GeneratingIndicator {...generating} phase={generationPhase} />;
-  }
-
-  if (!last) return null;
-  /* WHILE RUNNING, SHOW THAT IT IS RUNNING. The finished card still waits for the turn to end (see
-     the note above — "last" keeps moving while text streams, so the real card must be the turn's
-     conclusion). But returning null for the WHOLE running turn produced the reported stall: the
-     model streams a large HTML document as a TOOL ARGUMENT, which emits no reasoning and no content,
-     so reasoning visibly stops, nothing renders for as long as the document takes, and then the
-     entire result appears at once. It looks like generation froze; it never did.
-     EVERY document tool gets the indicator now, from the `GENERATING` registry above — the stall is
-     a property of streaming a document into a tool argument, not of one particular tool, so scoping
-     it to `render_html` left the same freeze in place for a long page draft.
-     (The indicator itself is emitted by the branch ABOVE, which does not wait for `last`; this one
-     only has to make sure the FINISHED card never appears mid-turn.) */
-  if (running) return null;
+  /* Before a provider emits a native artifact tool there is otherwise no visible evidence that an
+     explicitly requested HTML artifact is being prepared. The sentinel is replaced by the real
+     tool-bound row the instant that tool exists. Keeping it in this footer places it after the
+     reasoning/timeline without widening the chat shell's responsibility. */
+  const intent = <ArtifactIntentIndicator />;
+  if (!last) return intent;
+  /* The final preview card is still held until the message ends — while a reply is streaming,
+     "last" keeps moving and a conclusion card would jump through the answer. The liveness row now
+     comes directly from the active tool part (and the intent sentinel covers the earlier no-tool
+     interval), so returning null here cannot create dead air. */
+  if (running) return intent;
   const { part, html } = last;
-  return html ? (
-    <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status}
-                      autoOpen={sawRunning.current} />
-  ) : (
-    <PageDraftBody toolCallId={part.toolCallId} result={part.result} status={part.status}
-                   autoOpen={sawRunning.current} />
+  return (
+    <>
+      {intent}
+      {html ? (
+        <HtmlArtifactBody toolCallId={part.toolCallId} result={part.result} status={part.status}
+                          autoOpen={sawRunning.current} />
+      ) : (
+        <PageDraftBody toolCallId={part.toolCallId} result={part.result} status={part.status}
+                       autoOpen={sawRunning.current} />
+      )}
+    </>
   );
 };
 /* eslint-enable @typescript-eslint/no-explicit-any */

@@ -22,6 +22,39 @@ import {
 import { createBackendAttachmentAdapter } from "@/components/aichat/backend-attachment-adapter";
 import { toast } from "@/lib/notify";
 
+/* These two tool calls are deliberately different from a provider tool that was cut off while
+   running. `route.ts` writes their fully formed input and then ends the stream so the browser can
+   collect a human choice in the docked wizard. They MUST stay `input-available` until that card
+   calls `addResult()`; treating them as unfinished work erases the wizard the moment the stream
+   reaches `ready`.
+
+   The AI SDK can represent an unknown streamed tool as either `dynamic-tool` + `toolName` or a
+   static `tool-<name>` part depending on the generic message type in play. Resolve both shapes so
+   this guard cannot disappear after an SDK typing/runtime upgrade. Only this exact terminal-ready
+   state is exempt: an `input-streaming` config call still means the stream was interrupted and is
+   correctly finalized as an error. */
+const PARKED_INTERACTIVE_TOOL_NAMES = new Set([
+  "web_scrape_config",
+  "investigation_scrape_config",
+]);
+
+function isIntentionallyParkedInteractiveTool(part: unknown): boolean {
+  if (!part || typeof part !== "object") return false;
+  const candidate = part as {
+    state?: unknown;
+    type?: unknown;
+    toolName?: unknown;
+  };
+  if (candidate.state !== "input-available") return false;
+  const toolName =
+    typeof candidate.toolName === "string"
+      ? candidate.toolName
+      : typeof candidate.type === "string" && candidate.type.startsWith("tool-")
+        ? candidate.type.slice("tool-".length)
+        : "";
+  return PARKED_INTERACTIVE_TOOL_NAMES.has(toolName);
+}
+
 // The chat runtime, DB-backed: threads + messages persist to the platform's
 // existing /api/chat/threads backend (see backend-thread-adapter.tsx). This
 // re-composes react-ai-sdk's useChatRuntime internals (useChat + AssistantChat
@@ -70,7 +103,12 @@ function useBackendChatThreadRuntime() {
      useAISDKRuntime.js:116 — but it is wired only to the NEXT send, not to cancel. So run it when
      the run ENDS: a settled stream with a non-terminal tool part is a cancelled or cut tool call,
      and marking it errored is the truthful record AND the shape the library itself would write on
-     the next message. On a normal completion there is nothing non-terminal, so this is a no-op. */
+     the next message. On a normal completion there is nothing non-terminal, so this is a no-op.
+
+     One intentional exception exists: the config-first web-scrape and investigation-gate tools
+     are parked `input-available` questions, not unfinished provider work. Their form owns the
+     eventual `addResult()`. Do not turn those into errors merely because the surrounding stream
+     correctly ended. */
   useEffect(() => {
     if (chat.status !== "ready" && chat.status !== "error") return;
     chat.setMessages((messages) => {
@@ -80,6 +118,7 @@ function useBackendChatThreadRuntime() {
       const parts = last.parts?.map((part) => {
         if (!isToolUIPart(part)) return part;
         if (part.state === "output-available" || part.state === "output-error") return part;
+        if (isIntentionallyParkedInteractiveTool(part)) return part;
         changed = true;
         /* Shaped exactly like the library's own `completePendingToolCalls`: drop `approval` and
            supply `input`, which the `output-error` variant requires but an `input-streaming` part

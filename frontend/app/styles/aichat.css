@@ -1077,23 +1077,41 @@
    reads as having died. Deliberately quiet — it is a reassurance, not an event — but it must never
    be MOTIONLESS, because stillness is the exact thing being misread. */
 .auic .aui-gen {
-  display: flex; align-items: center; gap: 8px;
-  margin: 10px 0 2px;
-  font-size: 12.5px; color: var(--aui-muted-foreground);
+  display: flex; align-items: flex-start; gap: 9px;
+  margin: 10px 0 4px;
+  color: var(--aui-muted-foreground);
 }
-.auic .aui-gen-dm { flex: none; color: var(--aui-primary); opacity: .9; }
-.auic .aui-gen-label { display: inline-flex; align-items: baseline; gap: 1px; min-width: 0; }
+.auic .aui-gen--artifact {
+  min-height: 58px; padding: 10px 12px;
+  border: 1px solid color-mix(in oklab, var(--aui-primary) 22%, var(--aui-border));
+  border-radius: 11px;
+  background: linear-gradient(112deg, color-mix(in oklab, var(--aui-primary) 7%, var(--aui-background)), var(--aui-background) 55%);
+  box-shadow: 0 1px 0 color-mix(in oklab, white 30%, transparent) inset;
+}
+.auic .aui-gen-dm { flex: none; color: var(--aui-primary); opacity: .92; }
+.auic .aui-gen-dm--artifact { margin-top: 2px; }
+.auic .aui-gen-copy { min-width: 0; flex: 1; }
+.auic .aui-gen-topline { display: flex; min-width: 0; align-items: baseline; gap: 8px; }
+.auic .aui-gen-label { display: inline-flex; align-items: baseline; gap: 1px; min-width: 0; font-size: 12.5px; font-weight: 620; color: var(--aui-foreground); }
+.auic .aui-gen-elapsed { margin-left: auto; flex: none; color: var(--aui-muted-foreground); font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 10.5px; font-variant-numeric: tabular-nums; }
+.auic .aui-gen-detail { overflow: hidden; margin-top: 1px; color: var(--aui-muted-foreground); font-size: 11.5px; line-height: 1.45; text-overflow: ellipsis; white-space: nowrap; }
+.auic .aui-gen-stages { display: flex; align-items: center; gap: 0; margin-top: 7px; }
+.auic .aui-gen-stage { display: inline-flex; align-items: center; color: color-mix(in oklab, var(--aui-muted-foreground) 72%, transparent); font-size: 9.5px; font-weight: 600; letter-spacing: .015em; }
+.auic .aui-gen-stage + .aui-gen-stage::before { width: 13px; height: 1px; margin: 0 5px; background: color-mix(in oklab, var(--aui-border) 82%, transparent); content: ""; }
+.auic .aui-gen-stage.is-complete { color: color-mix(in oklab, var(--aui-primary) 74%, var(--aui-foreground)); }
+.auic .aui-gen-stage.is-complete + .aui-gen-stage::before,
+.auic .aui-gen-stage.is-active::before { background: color-mix(in oklab, var(--aui-primary) 50%, var(--aui-border)); }
+.auic .aui-gen-stage.is-active { color: var(--aui-primary); }
 
-/* A slow shimmer across the words: a second, independent sign of life, so the indicator still reads
-   as working if the dot matrix is ever suppressed. Falls back to plain muted text where
-   background-clip:text is unsupported. */
+/* A slow shimmer across the live title is a second independent sign of activity. The elapsed clock
+   is intentionally NOT shimmered: it is a readable heartbeat, not decoration. */
 @supports (-webkit-background-clip: text) or (background-clip: text) {
-  .auic .aui-gen-label {
+  .auic .aui-gen--artifact .aui-gen-label {
     background: linear-gradient(
       100deg,
-      var(--aui-muted-foreground) 34%,
-      var(--aui-foreground) 50%,
-      var(--aui-muted-foreground) 66%
+      var(--aui-foreground) 28%,
+      color-mix(in oklab, var(--aui-primary) 72%, var(--aui-foreground)) 50%,
+      var(--aui-foreground) 72%
     );
     background-size: 220% 100%;
     -webkit-background-clip: text; background-clip: text;

@@ -28,11 +28,26 @@ from urllib.parse import urlsplit
 
 
 # Keep comfortably below pages.html_artifacts.MAX_BYTES (2 MiB), leaving room for its framing and
-# any future in-memory handling.  The source cap prevents pathological text from consuming seconds
-# of Markdown parsing before the byte guard has a chance to run.
+# any future in-memory handling.  The direct renderer can safely inspect a much larger source
+# window than a model prompt: the output cap remains authoritative and the pathological-line
+# fallback below avoids expensive parser behavior on hostile/minified content.
 MAX_OUTPUT_BYTES = 1_800_000
-DEFAULT_MAX_SOURCE_CHARS = 240_000
+DEFAULT_MAX_SOURCE_CHARS = 1_200_000
 MAX_TOC_ENTRIES = 90
+# `markdown-it` is excellent for ordinary documents, but a minified / OCR-corrupted line full of
+# punctuation can make its inline parser disproportionately expensive.  The attachment renderer
+# sits behind the chat's bounded backend request, so one pathological line must use the linear,
+# safe fallback rather than turn a deterministic render into an apparent model timeout.
+MAX_MARKDOWN_LINE_CHARS = 32_000
+# At most this many full Markdown render passes may be spent fitting an artifact under its byte
+# ceiling.  The old binary search could parse a one-megabyte source ~20 times.  A proportional
+# shrink reaches the same bounded result in one or two passes for normal expansion, while this
+# cap keeps a hostile document from consuming the request budget.
+MAX_FIT_RENDER_PASSES = 6
+# Rendering escapes ``&``, ``<`` and ``>``; leave explicit room for the document shell, headings,
+# and Markdown markup before the first parser pass.  This avoids starting with a known 3-5x
+# expansion and discovering the problem only after an expensive full render.
+INITIAL_RENDER_HEADROOM = 0.72
 
 _H1_RE = re.compile(r"(?m)^[ \t]{0,3}#[ \t]+(.+?)[ \t]*#*[ \t]*$")
 _ATX_RE = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
@@ -181,6 +196,11 @@ def _inline_token_text(token: Any) -> str:
 
 def _render_markdown(source: str) -> tuple[str, list[_Heading], str, str]:
     """Render with markdown-it-py when installed, otherwise use a deliberately safe fallback."""
+    # Do this BEFORE importing/parsing MarkdownIt.  A document with a giant minified line is still
+    # readable as escaped text, and the fallback preserves headings/lists/tables around it without
+    # turning one malformed line into a multi-second (or multi-minute) parser job.
+    if any(len(line) > MAX_MARKDOWN_LINE_CHARS for line in source.splitlines()):
+        return _render_fallback(source)
     try:
         from markdown_it import MarkdownIt
     except ImportError:
@@ -469,6 +489,48 @@ def _render_candidate(source: str, *, filename: str, title: str, source_total_ch
     return output, meta
 
 
+def _initial_render_chars(source: str, requested_chars: int, max_output_bytes: int) -> int:
+    """Choose a cheap, conservative first-pass source window.
+
+    The final size guard below remains authoritative.  This estimate simply avoids making the
+    Markdown parser render a source that is *obviously* too large because every reserved HTML
+    character will expand.  It is intentionally byte-aware for non-ASCII text too.
+    """
+    requested = max(0, min(len(source), int(requested_chars)))
+    if not requested:
+        return 0
+    piece = source[:requested]
+    literal_bytes = len(piece.encode("utf-8"))
+    # HTML escaping changes & -> &amp; (four extra bytes), < -> &lt; and > -> &gt; (three each).
+    # Markdown may add a little more structure, which is why the final cap below still decides.
+    escaped_estimate = (
+        literal_bytes
+        + piece.count("&") * 4
+        + piece.count("<") * 3
+        + piece.count(">") * 3
+    )
+    usable = max(8_192, int(max_output_bytes * INITIAL_RENDER_HEADROOM))
+    if escaped_estimate <= usable:
+        return requested
+    scaled = int(requested * usable / max(1, escaped_estimate))
+    return max(1, min(requested, scaled))
+
+
+def _next_fit_chars(current_chars: int, output_bytes: int, max_output_bytes: int) -> int:
+    """Proportionally shrink a source prefix after an oversized render.
+
+    Keeping a safety margin prevents an expensive series of near-identical retries when Markdown
+    markup adds a little overhead.  The caller still verifies the resulting bytes exactly.
+    """
+    if current_chars <= 0:
+        return 0
+    ratio = max_output_bytes / max(1, output_bytes)
+    proposed = int(current_chars * ratio * 0.90)
+    if proposed >= current_chars:
+        proposed = current_chars - max(1, current_chars // 8)
+    return max(0, proposed)
+
+
 def build_with_meta(text: Any, *, filename: str = "", title: str = "", source_truncated: bool = False,
                     source_total_chars: int | None = None, max_output_bytes: int = MAX_OUTPUT_BYTES,
                     max_source_chars: int = DEFAULT_MAX_SOURCE_CHARS) -> tuple[str, dict[str, Any]]:
@@ -492,7 +554,8 @@ def build_with_meta(text: Any, *, filename: str = "", title: str = "", source_tr
     if total_chars is not None:
         total_chars = max(total_chars, supplied_chars)
 
-    initial_chars = min(supplied_chars, max_source_chars)
+    requested_chars = min(supplied_chars, max_source_chars)
+    initial_chars = _initial_render_chars(original, requested_chars, max_output_bytes)
     candidate, meta = _render_candidate(
         original[:initial_chars],
         filename=filename,
@@ -504,50 +567,17 @@ def build_with_meta(text: Any, *, filename: str = "", title: str = "", source_tr
     if meta.output_bytes <= max_output_bytes:
         return candidate, asdict(meta)
 
-    # Rendering a prefix is not perfectly monotonic around incomplete Markdown fences, but it is
-    # strongly bounded.  Binary search gets near the limit; the final shrink loop guarantees the
-    # hard byte contract even for pathological punctuation-heavy input.
-    low, high = 0, initial_chars
-    best_html = ""
-    best_meta: DocumentMeta | None = None
-    while low <= high:
-        middle = (low + high) // 2
-        probe_html, probe_meta = _render_candidate(
-            original[:middle],
-            filename=filename,
-            title=title,
-            source_total_chars=total_chars,
-            upstream_truncated=bool(source_truncated),
-            supplied_chars=supplied_chars,
-        )
-        if probe_meta.output_bytes <= max_output_bytes:
-            best_html, best_meta = probe_html, probe_meta
-            low = middle + 1
-        else:
-            high = middle - 1
-
-    if best_meta is None:
-        # Even an empty body carries a visible source notice and the complete document shell.
-        empty_html, empty_meta = _render_candidate(
-            "",
-            filename=filename,
-            title=title,
-            source_total_chars=total_chars,
-            upstream_truncated=bool(source_truncated),
-            supplied_chars=supplied_chars,
-        )
-        if empty_meta.output_bytes > max_output_bytes:
-            raise ValueError(
-                f"max_output_bytes={max_output_bytes} is too small for the document artifact shell "
-                f"({empty_meta.output_bytes} bytes required)")
-        best_html, best_meta = empty_html, empty_meta
-
-    # A non-monotonic parser edge can make the binary-search candidate unexpectedly near the cap.
-    # Shrink deterministically rather than ever returning a too-large artifact.
-    displayed = best_meta.rendered_source_chars
-    while best_meta.output_bytes > max_output_bytes and displayed:
-        displayed = max(0, displayed - max(1, displayed // 16))
-        best_html, best_meta = _render_candidate(
+    # A proportional retry is dramatically cheaper than repeatedly parsing the whole source via
+    # binary search.  It also keeps the contract honest: every candidate is a complete document
+    # with a visible source notice when its prefix is reduced.  The strict retry cap means a bad
+    # file can never monopolize the chat request; an empty-shell fallback below is preferable to a
+    # frozen UI and lets the user retry with a smaller export.
+    displayed = initial_chars
+    for _attempt in range(MAX_FIT_RENDER_PASSES):
+        displayed = _next_fit_chars(displayed, meta.output_bytes, max_output_bytes)
+        if displayed <= 0:
+            break
+        candidate, meta = _render_candidate(
             original[:displayed],
             filename=filename,
             title=title,
@@ -555,9 +585,25 @@ def build_with_meta(text: Any, *, filename: str = "", title: str = "", source_tr
             upstream_truncated=bool(source_truncated),
             supplied_chars=supplied_chars,
         )
-    if best_meta.output_bytes > max_output_bytes:
-        raise ValueError("could not fit document artifact within max_output_bytes")
-    return best_html, asdict(best_meta)
+        if meta.output_bytes <= max_output_bytes:
+            return candidate, asdict(meta)
+
+    # Even an empty body carries a visible source notice and the complete document shell.  This is
+    # intentionally a real HTML result rather than an exception: storage and the preview can still
+    # complete, and the page tells the reader why no source body was safe to include.
+    empty_html, empty_meta = _render_candidate(
+        "",
+        filename=filename,
+        title=title,
+        source_total_chars=total_chars,
+        upstream_truncated=bool(source_truncated),
+        supplied_chars=supplied_chars,
+    )
+    if empty_meta.output_bytes > max_output_bytes:
+        raise ValueError(
+            f"max_output_bytes={max_output_bytes} is too small for the document artifact shell "
+            f"({empty_meta.output_bytes} bytes required)")
+    return empty_html, asdict(empty_meta)
 
 
 def build(text: Any, *, filename: str = "", title: str = "", source_truncated: bool = False,

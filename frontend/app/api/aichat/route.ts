@@ -595,15 +595,71 @@ function isStorageItemId(s: string): boolean {
   return STORAGE_ITEM_ID_RE.test((s || "").trim());
 }
 
+type AttachmentMessagePart = {
+  type?: string;
+  /** assistant-ui's older internal attachment shape. */
+  data?: unknown;
+  /** AI SDK UIMessage's public file shape. */
+  url?: unknown;
+  text?: unknown;
+  filename?: unknown;
+};
+
+/**
+ * The composer stores an attachment as `data`, then `toCreateMessage()` converts it to AI SDK's
+ * FileUIPart `{ url, mediaType }` before it reaches this route.  Read both shapes because stored
+ * thread history can contain either one.  Only a genuine storage id is accepted: a filename or an
+ * arbitrary URL must never turn into an attachment lookup.
+ */
+function storageIdFromFilePart(part: AttachmentMessagePart | undefined): string {
+  const candidates = [part?.url, part?.data];
+  for (const value of candidates) {
+    if (typeof value !== "string") continue;
+    const match = ATTACHMENT_ID_RE.exec(value);
+    if (!match) continue;
+    try {
+      const id = decodeURIComponent(match[1]);
+      if (isStorageItemId(id)) return id;
+    } catch {
+      // A malformed percent escape is not a usable attachment identity.
+    }
+  }
+  return "";
+}
+
+/**
+ * History from an interrupted upload or an older adapter can retain the text envelope while its
+ * file part is missing.  The envelope was created by our upload endpoint and carries the same
+ * opaque storage id, so it is a safe recovery path.  The insights API still applies normal
+ * workspace and ownership checks before it ever reads bytes.
+ */
+function storageIdFromAttachmentEnvelope(text: unknown): string {
+  if (typeof text !== "string") return "";
+  let found = "";
+  ATTACHMENT_BLOCK.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = ATTACHMENT_BLOCK.exec(text))) {
+    const raw = (ATTACHMENT_ATTR_ID.exec(match[1] ?? "")?.[1] || "").trim();
+    if (isStorageItemId(raw)) found = raw;
+  }
+  return found;
+}
+
 function lastAttachmentId(messages: unknown[]): string {
-  const msgs = (messages as { parts?: { type?: string; data?: string }[] }[]) || [];
+  const msgs = (messages as { parts?: AttachmentMessagePart[] }[]) || [];
   for (let i = msgs.length - 1; i >= 0; i--) {
     const parts = msgs[i]?.parts ?? [];
     for (let j = parts.length - 1; j >= 0; j--) {
       const p = parts[j];
-      if (p?.type !== "file" || typeof p.data !== "string") continue;
-      const m = ATTACHMENT_ID_RE.exec(p.data);
-      if (m) return decodeURIComponent(m[1]);
+      if (p?.type !== "file") continue;
+      const id = storageIdFromFilePart(p);
+      if (id) return id;
+    }
+    for (let j = parts.length - 1; j >= 0; j--) {
+      const p = parts[j];
+      if (p?.type !== "text") continue;
+      const id = storageIdFromAttachmentEnvelope(p.text);
+      if (id) return id;
     }
   }
   return "";
@@ -624,11 +680,11 @@ function listStoredAttachments(
   const out: { id: string; name: string }[] = [];
   const msgs =
     (messages as {
-      parts?: { type?: string; text?: string; data?: string }[];
+      parts?: AttachmentMessagePart[];
     }[]) || [];
   for (const m of msgs) {
     const blocks: { name: string; eid: string }[] = [];
-    const ids: string[] = [];
+    const files: { id: string; name: string }[] = [];
     for (const p of m?.parts ?? []) {
       if (p?.type === "text" && typeof p.text === "string") {
         ATTACHMENT_BLOCK.lastIndex = 0;
@@ -641,18 +697,18 @@ function listStoredAttachments(
           });
         }
       }
-      if (p?.type === "file" && typeof p.data === "string") {
-        const mid = ATTACHMENT_ID_RE.exec(p.data);
-        if (mid) ids.push(decodeURIComponent(mid[1]));
+      if (p?.type === "file") {
+        const id = storageIdFromFilePart(p);
+        if (id) files.push({ id, name: typeof p.filename === "string" ? p.filename : "" });
       }
     }
-    const n = Math.max(blocks.length, ids.length);
+    const n = Math.max(blocks.length, files.length);
     for (let i = 0; i < n; i++) {
       const b = blocks[i];
       const fromAttr = b?.eid && isStorageItemId(b.eid) ? b.eid : "";
-      const id = fromAttr || ids[i] || "";
+      const id = fromAttr || files[i]?.id || "";
       if (!id) continue;
-      out.push({ id, name: b?.name || "" });
+      out.push({ id, name: b?.name || files[i]?.name || "" });
     }
   }
   return out;
@@ -756,6 +812,34 @@ function withoutAttachments(text: string): string {
     .trim();
 }
 
+const BROWSER_OWNED_WIZARD_TOOLS = new Set([
+  "web_scrape_config",
+  "investigation_scrape_config",
+]);
+
+/** Browser-owned setup cards are UI state, not provider tool calls.
+ *
+ * The scrape and pre-investigation wizards intentionally write a terminal
+ * `{ pending: true, kind: ... }` result so assistant-ui can persist and resume
+ * the form after a reload.  That is a local UI receipt, however: these names
+ * are never registered in `makeTools()`.  Sending their stored tool-call/result
+ * pair to a later provider turn can make an OpenAI-compatible provider reject
+ * the conversation as an unknown tool invocation.  Remove every such card from
+ * model-bound history (pending AND committed); the transcript still retains it
+ * for the user and the scrape itself is scoped by its server-side run id.
+ */
+function isBrowserOwnedWizardPart(part: unknown): boolean {
+  if (!part || typeof part !== "object") return false;
+  const candidate = part as { type?: unknown; toolName?: unknown };
+  const name =
+    typeof candidate.toolName === "string"
+      ? candidate.toolName
+      : typeof candidate.type === "string" && candidate.type.startsWith("tool-")
+        ? candidate.type.slice("tool-".length)
+        : "";
+  return BROWSER_OWNED_WIZARD_TOOLS.has(name);
+}
+
 /** Strip every non-`text` part from the messages before they reach the model.
  *
  *  THIS IS REQUIRED, not defensive tidying. Two independent hard failures live in the parts we drop:
@@ -775,15 +859,24 @@ function withoutAttachments(text: string): string {
 function sanitizeForModel(messages: unknown[]): unknown[] {
   return (messages as { role?: string; parts?: { type?: string }[] }[]).map((m) => {
     const parts = m?.parts;
-    if (!Array.isArray(parts) || !parts.some((p) => p?.type === "file" || p?.type === "image")) {
-      return m;
-    }
-    const kept = parts.filter((p) => p?.type !== "file" && p?.type !== "image");
-    // A message whose ONLY part was a file would become part-less, which some providers reject as an
-    // empty message. Keep it valid and honest instead.
+    if (!Array.isArray(parts)) return m;
+    const strippedFile = parts.some((p) => p?.type === "file" || p?.type === "image");
+    const strippedWizard = parts.some((p) => isBrowserOwnedWizardPart(p));
+    if (!strippedFile && !strippedWizard) return m;
+    const kept = parts.filter(
+      (p) =>
+        p?.type !== "file" &&
+        p?.type !== "image" &&
+        !isBrowserOwnedWizardPart(p),
+    );
+    // A message whose ONLY part was a file or browser-owned wizard would become part-less, which
+    // some providers reject as an empty message. Keep it valid without pretending that the tool
+    // is part of the model's registered tool set.
     return {
       ...m,
-      parts: kept.length ? kept : [{ type: "text", text: "[file attached]" }],
+      parts: kept.length
+        ? kept
+        : [{ type: "text", text: strippedWizard ? "[setup handled in chat UI]" : "[file attached]" }],
     };
   });
 }
@@ -833,14 +926,45 @@ function wantsAttachmentArtifact(q: string): boolean {
   );
 }
 
+/** Small bounded typo tolerance for intent words, not content matching.  A request such as
+ * “archotacture block digram html” should get the diagram renderer rather than a reader page,
+ * but a generic prose word must not accidentally become a diagram request.  The caller therefore
+ * still requires a second corroborating diagram/block/flow term. */
+function hasNearIntentWord(query: string, target: string, maxEdits: number): boolean {
+  const words = (query || "").toLowerCase().match(/[a-z]{3,}/g) || [];
+  for (const word of words) {
+    if (Math.abs(word.length - target.length) > maxEdits) continue;
+    const prev = Array.from({ length: target.length + 1 }, (_, n) => n);
+    for (let i = 1; i <= word.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= target.length; j++) {
+        const value = Math.min(
+          prev[j] + 1,
+          next[j - 1] + 1,
+          prev[j - 1] + (word[i - 1] === target[j - 1] ? 0 : 1),
+        );
+        next.push(value);
+      }
+      for (let j = 0; j < prev.length; j++) prev[j] = next[j];
+    }
+    if (prev[target.length] <= maxEdits) return true;
+  }
+  return false;
+}
+
 /** A diagram is a document-derived artifact, but its presentation contract is different from a
  * reader page.  Keep this intent check narrow: words such as “chart” and “graph” on a data file
  * still belong to the measured data-report lane, while “architecture / block diagram / flow” on a
  * document gets a source-driven SVG map without asking a model to type SVG. */
 function wantsArchitectureDiagram(q: string): boolean {
-  return /\b(?:architecture|architectural|block\s*(?:diagram|map)|system\s*(?:diagram|map)|flow\s*(?:diagram|map)|flowchart|diagram)\b/i.test(
-    q || "",
-  );
+  const query = q || "";
+  if (/\b(?:architecture|architectural|block\s*(?:diagram|map)|system\s*(?:diagram|map)|flow\s*(?:diagram|map)|flowchart|diagram)\b/i.test(query)) {
+    return true;
+  }
+  const architecture = hasNearIntentWord(query, "architecture", 2);
+  const diagram = hasNearIntentWord(query, "diagram", 1);
+  const blockOrFlow = /\b(?:block|system|flow|map)\b/i.test(query);
+  return (architecture && (diagram || blockOrFlow)) || (diagram && blockOrFlow);
 }
 
 type AttachmentProfile = {
@@ -2498,12 +2622,13 @@ function investigationResponse(
 }
 
 /* ═══ LANE: AI web scraping (:command[ai webscraping]) ════════════════════════
-   CONFIG-FIRST. This lane fires NOTHING — it emits a single PARKED tool part
-   (`web_scrape_config`, no output written) which renders as an interactive card
-   asking for pages + intensity. The card itself calls /api/webscrape/search then
-   /start from the browser and then opens the live side panel. Nothing is scraped
-   until the user presses Start, and API-gated ("paid") platforms are dropped by
-   the scraper itself now, so there is no paid question either. */
+   CONFIG-FIRST. This lane fires NOTHING — it emits the browser-owned
+   `web_scrape_config` tool followed by a terminal *pending-setup sentinel*.
+   The sentinel is deliberately not a scrape result: it makes assistant-ui persist
+   the finished stream so a reload can resume the configuration form. The card
+   replaces it with the real result only after the user presses Start. Nothing is
+   scraped until then, and API-gated ("paid") platforms are dropped by the scraper
+   itself now, so there is no paid question either. */
 function webScrapeResponse(messages: unknown[], query: string, _cookie: string) {
   const stream = createUIMessageStream({
     originalMessages: messages as never,
@@ -2523,10 +2648,11 @@ function webScrapeResponse(messages: unknown[], query: string, _cookie: string) 
       });
       writer.write({ type: "reasoning-end", id: rid });
 
-      // A PARKED tool part: input is written but NO output, so the part stays in the
-      // "input-available" state and its registered UI (ScrapeConfigCard) renders as a
-      // live form. The card calls addResult() itself once the user commits, which both
-      // freezes the card and records the choice in the persisted thread.
+      // The input makes the registered ScrapeConfigCard available. The terminal sentinel below is
+      // essential: assistant-ui only persists complete/incomplete messages; a result-less
+      // input-available tool becomes `requires-action` and is discarded on reload/thread switch.
+      // The card recognizes this exact versioned shape as OPEN, not as a completed scrape, and
+      // later replaces it with the user's real start/failure receipt through addResult().
       const cfgId = `call-${crypto.randomUUID().slice(0, 8)}`;
       writer.write({ type: "tool-input-start", toolCallId: cfgId, toolName: "web_scrape_config" });
       writer.write({
@@ -2534,6 +2660,11 @@ function webScrapeResponse(messages: unknown[], query: string, _cookie: string) 
         toolCallId: cfgId,
         toolName: "web_scrape_config",
         input: { query },
+      });
+      writer.write({
+        type: "tool-output-available",
+        toolCallId: cfgId,
+        output: { pending: true, kind: "web_scrape_config", version: 1 },
       });
 
       // MUST still close the run. `isRunning` is derived as
@@ -2548,7 +2679,8 @@ function webScrapeResponse(messages: unknown[], query: string, _cookie: string) 
 }
 
 /* ═══ LANE: pre-investigation GATE ════════════════════════════════════════════
-   Parks ONE interactive tool card (`investigation_scrape_config`) that asks the PM,
+   Parks ONE interactive tool card (`investigation_scrape_config`) with the same
+   durable pending-setup sentinel that asks the PM,
    BEFORE the investigation runs, whether to also pull in external web data (what
    people are saying online). The card (InvestigationScrapeConfigCard) drives the rest
    client-side: NO → dispatch `investigation-run`; YES → collect a scrape SEARCH QUERY
@@ -2581,6 +2713,11 @@ function investigationScrapeGateResponse(messages: unknown[], query: string) {
         toolCallId: cfgId,
         toolName: "investigation_scrape_config",
         input: { query },
+      });
+      writer.write({
+        type: "tool-output-available",
+        toolCallId: cfgId,
+        output: { pending: true, kind: "investigation_scrape_config", version: 1 },
       });
       writer.write({ type: "finish-step" });
       writer.write({ type: "finish" });

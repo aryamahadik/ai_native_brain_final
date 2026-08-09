@@ -55,6 +55,11 @@ import {
   type ExtractSchema,
   type UrlLine,
 } from "@/lib/scrapeWizard";
+import {
+  isLatestAssistantTurn,
+  isPendingWizardMarker,
+  persistWizardToolResult,
+} from "@/lib/persist-wizard-result";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000";
 
@@ -89,6 +94,11 @@ type Mode = (typeof MODES)[number]["id"];
 
 type CfgArgs = { query?: string };
 type CfgResult = {
+  /** Exact durable-open marker emitted by the config-first chat route. This is a terminal tool
+   * result for history purposes, but remains a live client-owned question until it is replaced. */
+  pending?: boolean;
+  kind?: string;
+  version?: number;
   ok?: boolean;
   error?: string | null;
   scrape_id?: string | null;
@@ -249,7 +259,8 @@ export function ScrapeConfigForm({
   className,
 }: {
   query: string;
-  addResult: (result: CfgResult) => void;
+  /** Resolves true only after this exact wizard choice is durable and reflected locally. */
+  addResult: (result: CfgResult) => Promise<boolean>;
   className?: string;
 }) {
   const threadId = useRemoteThreadId();
@@ -409,7 +420,7 @@ export function ScrapeConfigForm({
           setErr(msg);
           fired.current = false;
           setBusy(false);
-          addResult({ ok: false, error: msg });
+          await addResult({ ok: false, error: msg });
           return;
         }
       }
@@ -451,7 +462,7 @@ export function ScrapeConfigForm({
         setQuota({ reason: blocked.reason, detail });
         setStep("setup");
         setBusy(false);
-        addResult({ ok: false, error: blocked.reason, quota_blocked: true, quota_detail: detail });
+        await addResult({ ok: false, error: blocked.reason, quota_blocked: true, quota_detail: detail });
         return;
       }
 
@@ -474,7 +485,7 @@ export function ScrapeConfigForm({
         setBusy(false);
         // A refusal that named the offending URLs is not a dead end — the user can fix the list and
         // press Start again — so the tool part is only frozen when there is nothing left to fix.
-        if (rejected.length === 0) addResult({ ok: false, error: msg });
+        if (rejected.length === 0) await addResult({ ok: false, error: msg });
         return;
       }
 
@@ -490,7 +501,7 @@ export function ScrapeConfigForm({
         setErr(msg);
         fired.current = false;
         setBusy(false);
-        addResult({ ok: false, error: msg, thread_id: threadId });
+        await addResult({ ok: false, error: msg, thread_id: threadId });
         return;
       }
 
@@ -506,7 +517,7 @@ export function ScrapeConfigForm({
           ? started.intensity.trim()
           : depth;
       const used = Math.max(0, seeds.length - rejected.length);
-      addResult({
+      const committed = await addResult({
         ok: true,
         error: null,
         scrape_id: scrapeId,
@@ -521,6 +532,13 @@ export function ScrapeConfigForm({
         ...(rejected.length > 0 ? { rejected } : {}),
       });
       openPanel(query, scrapeId, seeds);
+      if (!committed) {
+        // The worker is already running, so hide neither the real panel nor the fact that the
+        // durable chat receipt failed. Keep the latch armed: retrying Start would create a second
+        // scrape while the first one is still live.
+        setBusy(false);
+        setErr("The scrape started, but its setup could not be saved. Keep this chat open while it runs.");
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : "The scrape could not start.";
       setErr(msg);
@@ -716,21 +734,60 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
   args,
   result,
   status,
+  isError,
   addResult,
 }) => {
   const query = (args?.query || "").trim();
+  const threadId = useRemoteThreadId();
+  const isLatestTurn = useAuiState((s: unknown) => isLatestAssistantTurn(s));
   const openPanel = usePanel((s) => s.openScrape);
   const openAsk = useDockQuestion((s) => s.open);
   const closeAsk = useDockQuestion((s) => s.close);
+  const marker = isPendingWizardMarker(result, "web_scrape_config");
+  const looksPending = !!result && typeof result === "object" && result.pending === true;
+  // Keep the legacy no-result form usable during a rolling deploy, but apply the same latest-turn
+  // boundary. A historical card must never take over the current composer's dock.
+  const legacyPending = !result && status?.type !== "incomplete";
+  const pending = isLatestTurn && (marker || legacyPending);
 
   // `addResult` is a fresh closure every render, so it can't be an effect dependency
   // without re-docking on every keystroke elsewhere in the app. Keep it in a ref and hand
-  // the store a STABLE wrapper — the dock always calls through to the current one.
+  // the store a STABLE wrapper — the dock always calls through to the current one. The wrapper
+  // persists a durable-marker choice BEFORE changing the local UI part, then rechecks that this
+  // is still the newest assistant turn; `addResult()` otherwise targets the current last message.
   const addResultRef = useRef(addResult);
   addResultRef.current = addResult;
-  const commit = useCallback((r: unknown) => addResultRef.current(r as CfgResult), []);
+  const durableRef = useRef(marker);
+  if (marker) durableRef.current = true;
+  const commitContextRef = useRef({
+    threadId,
+    isLatestTurn,
+    durable: durableRef.current,
+  });
+  commitContextRef.current = { threadId, isLatestTurn, durable: durableRef.current };
+  const commit = useCallback(async (r: CfgResult): Promise<boolean> => {
+    let ctx = commitContextRef.current;
+    if (!ctx.isLatestTurn) return false;
+    if (ctx.durable) {
+      try {
+        await persistWizardToolResult({
+          threadId: ctx.threadId,
+          toolName: "web_scrape_config",
+          toolCallId,
+          result: r as Record<string, unknown>,
+        });
+      } catch {
+        return false;
+      }
+    }
+    // The network await above gives the user time to switch threads or send another turn.
+    // In that case the durable record is already correct, but touching local state would be wrong.
+    ctx = commitContextRef.current;
+    if (!ctx.isLatestTurn) return false;
+    addResultRef.current(r);
+    return true;
+  }, [toolCallId]);
 
-  const pending = !result && status?.type !== "incomplete";
   useEffect(() => {
     if (!pending) return;
     openAsk({
@@ -740,11 +797,34 @@ export const ScrapeConfigCard: ToolCallMessagePartComponent<CfgArgs, CfgResult> 
     return () => closeAsk(toolCallId);
   }, [pending, toolCallId, query, commit, openAsk, closeAsk]);
 
+  // A marker only has authority while it is the active turn. It remains in historic transcript
+  // storage deliberately, so show an honest inert receipt rather than reopening a stale wizard.
+  if (looksPending && !marker) {
+    return (
+      <div className="aui-scrape-card aui-scrape-card--muted">
+        <GlobeIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">This scrape setup is no longer active. Start a new AI web scrape to configure it.</span>
+      </div>
+    );
+  }
+  if (marker && !pending) {
+    return (
+      <div className="aui-scrape-card aui-scrape-card--muted">
+        <GlobeIcon className="size-4 shrink-0" />
+        <span className="min-w-0 flex-1">This scrape setup is no longer active. Start a new AI web scrape to configure it.</span>
+      </div>
+    );
+  }
+
   // ── committed: this is what a reloaded thread renders ────────────────────────
-  if (result) {
+  if (result && !marker) {
     const depthLabel =
       DEPTHS.find((d) => d.id === result.intensity)?.label ?? result.intensity ?? "Standard";
-    if (result.ok === false) {
+    /* An SDK `output-error` is converted to a truthy `{ error }` result. Do not mistake that
+       transport-level error for the browser having successfully started a scrape: doing so used
+       to paint the generic “Scraping … 5 pages/site” receipt with no wizard and no run ID. */
+    const failed = isError || result.ok === false || !!result.error;
+    if (failed) {
       /* A refusal for ALLOWANCE keeps its own shape in the transcript too, and loses the "Open
          panel" button with it: there is no run to open, and offering a live-progress panel for a
          scrape that was never started is the confident-looking-nothing this whole surface avoids. */
