@@ -16182,26 +16182,24 @@ _CHAT_DEFAULT_EFFORT = (os.environ.get("CHAT_DEFAULT_EFFORT")
                         or _llm_provider.PRODUCT_EFFORT)
 _FIREWORKS_DEFAULT_EFFORT = _CHAT_DEFAULT_EFFORT
 CHAT_MODELS = {
-    # max_tokens = the provider's REAL output ceiling (DeepInfra 65,536 vs Fireworks 131,072 for the
-    # SAME model). DeepInfra returns 200 for an over-cap request and clamps silently, so this must
-    # track the registry or long answers truncate with no error anywhere.
+    # THE SINGLE MODEL (2026-08-09): DeepSeek V4 Flash on the PRIMARY provider (DeepInfra by
+    # default — see brain/provider.py). max_tokens = the provider's REAL output ceiling
+    # (DeepInfra 65,536 vs Fireworks 131,072 for the SAME model). DeepInfra returns 200 for an
+    # over-cap request and clamps silently, so this must track the registry or long answers
+    # truncate with no error anywhere.
     "deepseek-v4-flash":  {"provider": PRIMARY_PROVIDER,
                            "id": FIREWORKS_DEEPSEEK_MODEL,
                            "max_tokens": _llm_provider.cap_output(
                                int(os.environ.get("CHAT_DEEPSEEK_MAX", "0") or 0)),
                            "extra": {"reasoning_effort": _FIREWORKS_DEFAULT_EFFORT}},
-    "nemotron-3-ultra":   {"provider": "openrouter", "id": "nvidia/nemotron-3-ultra-550b-a55b:free",
-                           "max_tokens": int(os.environ.get("CHAT_NEMOTRON_ULTRA_MAX", "65536")),
-                           "extra": dict(_MAX_REASONING)},
-    "nemotron-3-super":   {"provider": "openrouter", "id": "nvidia/nemotron-3-super-120b-a12b:free",
-                           "max_tokens": int(os.environ.get("CHAT_NEMOTRON_MAX", "262144")),
-                           "extra": dict(_MAX_REASONING)},
 }
 DEFAULT_CHAT_MODEL = "deepseek-v4-flash"
-# Fixed fallback order — used by `_chat_stream_with_fallback` to try the selected model, then walk this
-# chain (skipping the already-tried selected one). Order = capability descending: paid deepseek → free
-# ultra → free super. Every entry MUST be a key in CHAT_MODELS.
-CHAT_FALLBACK_CHAIN = ["deepseek-v4-flash", "nemotron-3-ultra", "nemotron-3-super"]
+# Fixed fallback order — used by `_chat_stream_with_fallback` to try the selected model, then
+# walk this chain. SINGLE-MODEL brain (2026-08-09): the list holds only the one model, so an
+# errored turn retries within the same provider chain and NEVER falls back to a different
+# model/provider (the nemotron entries were removed per the single-model decision). Every entry
+# MUST be a key in CHAT_MODELS.
+CHAT_FALLBACK_CHAIN = ["deepseek-v4-flash"]
 # THE ROUTER model — the pre-turn intent classifier ran on NVIDIA gpt-oss (now dead → every turn fell back
 # to plain chat). Point it at the working OpenRouter Nemotron; the ':free' slug auto-routes through
 # _nvidia_complete's OpenRouter branch. Verified: correct lanes (hi→chat, weather→web, counts→lookup,
@@ -16216,14 +16214,12 @@ def _resolve_chat_model(name):
     if name not in CHAT_MODELS:
         name = DEFAULT_CHAT_MODEL
     return name, CHAT_MODELS[name]
-# CODE-LANE MODEL STABILIZER — the user's complaint "models behaving differently, pulling anything, not
-# stable" is largely the agent lane running on whatever model they picked, and each model's tool-calling
-# quirks produce a different flailing flow. These models do NATIVE function-calling cleanly and reliably
-# for multi-step code analysis; the others leak tool calls as text / grab wrong files / reason-eat the
-# budget. When the user is on a WEAK-for-code model, a code turn silently swaps to a STRONG one (default
-# gpt-oss-120b) so the code-analysis FLOW is stable regardless of the chat model. Respect the user's pick
-# for strong models; override only for the weak ones. Both are knobs.
-CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "nemotron-3-ultra")      # stable code-lane model (weak picks only)
+# CODE-LANE MODEL STABILIZER — SINGLE MODEL BRAIN (2026-08-09): there is ONE chat model
+# (deepseek-v4-flash), so a code turn can never land on a weak tool-calling model — the code
+# lane stabilizer now defaults to the SAME model (the pin exists only so an operator can keep
+# the code lane on a specific model via CODE_AGENT_MODEL if CHAT_MODELS ever grows again —
+# the picker/UI still show only deepseek today). The reasoning fix is the model, not the pin.
+CODE_AGENT_MODEL = os.environ.get("CODE_AGENT_MODEL", "deepseek-v4-flash")      # code lane = the single model
 # THE USER'S SELECTED MODEL IS THE MODEL — for EVERY chat turn, code turns included; the other models are
 # only its FALLBACKS (`_fb_order = [req.model] + rest`). So this force-override now defaults OFF.
 # It was added when the dropdown still offered models that were genuinely weak at code tool-calling
@@ -16272,7 +16268,7 @@ def _code_turn_budget(last_user, is_code):
     return (CODE_AGENT_MAX_TURNS, CODE_AGENT_MAX_SEC)
 
 
-_STRONG_CODE_MODELS = {"deepseek-v4-flash", "nemotron-3-ultra", "nemotron-3-super"}
+_STRONG_CODE_MODELS = {"deepseek-v4-flash"}
 _WEAK_CODE_MODELS: set[str] = set()
 
 
@@ -16315,13 +16311,11 @@ _CHAT_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0)
 # forwarded verbatim), not because we can promise a felt difference between adjacent rungs.
 _OPENROUTER_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"]
 
-# deepseek now runs on FIREWORKS, whose enum has no 'minimal' (a 'minimal' turn would hard-400 — see the
-# CHAT_MODELS block). Its levels therefore come from _FIREWORKS_EFFORTS, and its mech builds the STRING
-# form. The nemotron fallbacks are unchanged on OpenRouter's object form.
+# deepseek runs on the PRIMARY provider (DeepInfra by default), whose enum has no 'minimal'
+# (a 'minimal' turn would hard-400 — see the CHAT_MODELS block). Its levels come from
+# _FIREWORKS_EFFORTS, and its mech builds the STRING form.
 THINKING_CAPS = {
     "deepseek-v4-flash": {"off": True, "levels": list(_FIREWORKS_EFFORTS), "mech": "fireworks", "default_on": True, "default_level": _CHAT_DEFAULT_EFFORT},
-    "nemotron-3-ultra":  {"off": True, "levels": list(_OPENROUTER_EFFORTS), "mech": "openrouter", "default_on": True, "default_level": "high"},
-    "nemotron-3-super":  {"off": True, "levels": list(_OPENROUTER_EFFORTS), "mech": "openrouter", "default_on": True, "default_level": "high"},
 }
 
 
@@ -16425,8 +16419,6 @@ def chat_models():
     import chat_meta
     base = [
         {"id": "deepseek-v4-flash", "label": "DeepSeek V4 Flash", "thinks": True},
-        {"id": "nemotron-3-ultra", "label": "Nemotron 3 Ultra 550B (free)", "thinks": True},
-        {"id": "nemotron-3-super", "label": "Nemotron 3 Super 120B (free)", "thinks": True},
     ]
     for m in base:
         mc = chat_meta.model_context(m["id"])
@@ -18571,13 +18563,16 @@ def _deep_investigate_handler(args, trace):
     for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                "READ_FINAL_MODEL"):
-        # PRIMARY of the product fallback chain — the subprocess's read/llm.py routes non-jury
-        # slugs through `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model (brain/provider.py) →
-        # nemotron-ultra:free → nemotron-super:free), so setting the primary here is enough; the
-        # chain (and its per-provider body) is automatic. Must keep a slash — read/llm.py treats a
-        # slash-less slug as a Mistral JURY model and would route it off the chain.
+        # THE single model — the subprocess's read/llm.py funnels every slash-ful slug through
+        # `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model, see
+        # brain/provider.py), so pinning the primary here is enough; the chain is the one brain.
+        # Must keep a slash — read/llm.py treats a slash-less slug as the legacy Mistral tier.
         env[_k] = FIREWORKS_DEEPSEEK_MODEL
-    env["READ_JURY_MODEL"] = "ministral-3b-2512"          # the ONLY Mistral pin — jury path is preserved
+    # R5 Node-Jury runs on the SAME single model (2026-08-09 — the ministral-3b swarm was
+    # removed per the single-model decision; judge_batch now fans votes out over the chain
+    # with per-vote seeds instead of the Mistral key pool).
+    env["READ_JURY_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
+    env["READ_SMALL_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
     env.pop("READ_ROUTER_V2", None)
     proc, result, seen = None, None, set()
     try:
@@ -22669,8 +22664,10 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             # kimi/qwen routing session. load_dotenv() won't override existing env vars, so the spawned
             # investigator would call dead OpenRouter models (qwen3.5-122b / kimi-k2.6) — which fail with
             # empty streams / 429-no-fallback and STALL the whole investigation mid-run. Pin the read-path
-            # models to the config.py defaults (gpt-oss stages + the ministral jury) so stale exports
-            # can't win, regardless of how the server was launched.
+            # THE single model (2026-08-09): every pin points at the PRIMARY provider's model —
+            # read/llm.py funnels every slash-ful slug through `brain.llm_core.call_llm_with_fallback`
+            # (the one brain, see brain/provider.py), so stale exports can't win, regardless of how
+            # the server was launched.
             _inv_env = brain_env({"BRAIN_DB": _active_kg_db_name(), "READ_THREAD_ID": str(thread_id or "")})
             # API-contract lock: callers reached the Investigator resource, so they
             # receive the complete sequence. The internal R0 router still emits its
@@ -22691,11 +22688,14 @@ def investigate(req: InvestigateReq, ctx=Depends(_iam_authz.require("investigati
             for _k in ("READ_GPTOSS_MODEL", "READ_ROUTER_MODEL", "READ_SYNTH_MODEL", "READ_AGENT_MODEL",
                        "READ_THINK_MODEL", "READ_LOOKUP_PLAN_MODEL", "READ_REASONING_MODEL",
                        "READ_FINAL_MODEL"):
-                # PRIMARY of the product fallback chain — read/llm.py routes non-jury slugs through
-                # `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model (brain/provider.py) → nemotron-ultra:free
-                # → nemotron-super:free); pinning the primary here is enough, the chain is automatic.
+                # THE single model — read/llm.py funnels every slash-ful slug through
+                # `brain.llm_core.call_llm_with_fallback` (the PRIMARY provider's model, see
+                # brain/provider.py); pinning the primary here is enough, the chain is the one brain.
                 _inv_env[_k] = FIREWORKS_DEEPSEEK_MODEL
-            _inv_env["READ_JURY_MODEL"] = "ministral-3b-2512"    # the ONLY Mistral pin — jury path preserved
+            # R5 Node-Jury runs on the SAME single model (2026-08-09 — the ministral-3b swarm was
+            # removed per the single-model decision; judge_batch fans votes out over the chain).
+            _inv_env["READ_JURY_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
+            _inv_env["READ_SMALL_MODEL"] = FIREWORKS_DEEPSEEK_MODEL
             # R12 report composer ON → result['report'] = the composed ReportSpec, which the
             # initiative carries as the FROZEN investigation half of its premium report.
             _inv_env["READ_SHIP_REPORT"] = "1"

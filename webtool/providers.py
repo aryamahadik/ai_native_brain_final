@@ -401,13 +401,15 @@ def worker_spec():
 
 
 def decision_spec():
-    """Stronger reasoning model for the agentic SEARCH DECISIONS (query planning + read selection +
-    'enough?') — the small worker is too permissive for these. Bulk search/read still use the worker.
-    The provider is inferred from the model slug: a ':free'/'openrouter/' slug → OpenRouter (the default
-    is Nemotron since NVIDIA's endpoint is down); otherwise NVIDIA. Falls back to the worker spec if the
-    required key isn't configured."""
+    """The web-search DECISION model (query planning + read selection + 'enough?') — the same
+    single brain as everything else by default (the chain primary, DeepInfra). The provider is
+    DECLARED from the registry: the active primary slug → the primary gateway; a legacy
+    ':free'/'openrouter/' slug → OpenRouter; otherwise NVIDIA. Falls back to the worker spec if
+    the required key isn't configured."""
     import os
     m = str(config.DECISION_MODEL or "")
+    if m == _provider.MODEL or _provider.is_primary(m):
+        return {"provider": _provider.PRIMARY, "id": m, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}
     if m.endswith(":free") or m.startswith("openrouter/"):
         if config.OPENROUTER_API_KEY:
             return {"provider": "openrouter", "id": m, "max_tokens": config.MAX_TOKENS_OUT, "extra": {}}

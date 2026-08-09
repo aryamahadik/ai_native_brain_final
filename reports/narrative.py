@@ -6,11 +6,11 @@ JPMorgan / Morgan-Stanley analyst would open a report with. It ONLY arranges and
 narrates the grounded structure; it never introduces a number, name, or cause that
 isn't already in the spec.
 
-Model: `config.GPTOSS_MODEL` (= nvidia/nemotron-3-super-120b-a12b:free, OpenRouter, 1M
-context). Self-contained OpenRouter call (mirrors server.py::_nvidia_complete's
-OpenRouter branch) so it works in any thread without importing the server. Any failure
-(no key, 429, timeout, parse) returns None → the report keeps all its deterministic
-sections, just without the AI intro.
+Model: `config.GPTOSS_MODEL` — the chain primary (DeepSeek V4 Flash on DeepInfra, the ONE
+brain — see brain/provider.py; the name is legacy, the dispatch is the single-model chain).
+Self-contained call (mirrors server.py::_nvidia_complete, which funnels the same chain) so it
+works in any thread without importing the server. Any failure (no key, 429, timeout, parse)
+returns None → the report keeps all its deterministic sections, just without the AI intro.
 """
 
 
@@ -101,9 +101,10 @@ _SYS = (
 
 def _openrouter_complete(messages, max_tokens=900, timeout=90.0):
     """Executive-summary generation — funnels through the product fallback chain
-    (`brain.llm_core.call_llm_with_fallback`: deepseek-v4-flash → nemotron-3-ultra:free →
-    nemotron-3-super:free). Reasoning is disabled for this straight writing task so the trace
-    doesn't leak into `content` and the full token budget goes to the answer. Returns '' on miss."""
+    (`brain.llm_core.call_llm_with_fallback`, which runs on the ONE model —
+    deepseek-v4-flash / DeepInfra; retry, never swap). Reasoning is disabled for this
+    straight writing task so the trace doesn't leak into `content` and the full token
+    budget goes to the answer. Returns '' on miss."""
     try:
         from brain import llm_core
     except Exception as e:
@@ -113,12 +114,11 @@ def _openrouter_complete(messages, max_tokens=900, timeout=90.0):
         return llm_core.call_llm_with_fallback(
             messages,
             max_tokens=max_tokens,
-            reasoning_effort=None,               # writing task — skip thinking
+            reasoning_effort="none",               # writing task — skip thinking (honored through the product-effort pin)
             json_mode=False,
             temperature=0.2,
             top_p=1.0,
             timeout=timeout,
-            extra={"reasoning": {"enabled": False}},   # explicit off on OpenRouter
         )
     except llm_core.LLMCoreError as e:
         print(f"[reports.narrative] chain exhausted: {e}")

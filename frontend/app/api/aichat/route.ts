@@ -3,11 +3,12 @@ import {
   convertToModelMessages,
   createUIMessageStream,
   createUIMessageStreamResponse,
+  generateText,
   stepCountIs,
   streamText,
   tool,
 } from "ai";
-import type { StreamTextTransform, ToolSet } from "ai";
+import type { ModelMessage, StreamTextTransform, ToolSet } from "ai";
 import { z } from "zod";
 // Node's built-in fetch is undici, which caps headers AND body at 300s. See modelFetch below.
 import { Agent } from "undici";
@@ -32,7 +33,9 @@ import { DEFAULT_MODEL_ID, DEFAULT_REASONING_EFFORT } from "@/constants/model";
 //   · :command[ai webscraping] chip → source search + scrape kickoff
 //     (backend /api/webscrape/*), rendered as real tool cards
 // The model registry mirrors CHAT_MODELS in server.py (§0aw):
-//   deepseek-v4-flash → Fireworks (paid, default) · nemotron ultra/super → OpenRouter :free.
+//   deepseek-v4-flash → DeepInfra (paid, default — the ONE model). The nemotron entries below
+//   remain only as dormant registry rows (kept for a future rollback flip of PRIMARY_PROVIDER);
+//   nothing dispatches to them — FALLBACK_MODEL_IDS is empty (single-model brain, 2026-08-09).
 export const maxDuration = 900;
 
 type ProviderName = "deepinfra" | "fireworks" | "openrouter";
@@ -68,10 +71,10 @@ const CHAT_MODELS: Record<string, { provider: ProviderName; id: string }> = {
 };
 const DEFAULT_MODEL = DEFAULT_MODEL_ID;
 // THE FALLBACK CHAIN. There is no model picker: every turn runs `DEFAULT_MODEL`, and these are
-// tried IN ORDER when it won't serve the turn. Ordered by capability, and deliberately spanning
-// providers — a Fireworks outage or a rate limit is exactly the case a same-provider fallback
-// cannot survive.
-const FALLBACK_MODEL_IDS = ["nemotron-3-ultra", "nemotron-3-super"];
+// tried IN ORDER when it won't serve the turn. SINGLE-MODEL BRAIN (2026-08-09): the list is
+// EMPTY — a failed turn retries the same model (streamText maxRetries: 3) and NEVER swaps
+// provider/model. The nemotron entries were removed per the one-model decision.
+const FALLBACK_MODEL_IDS: string[] = [];
 
 const PROVIDERS: Record<ProviderName, { baseURL: string; keyEnv: string }> = {
   deepinfra: {
@@ -2113,6 +2116,33 @@ function guardToolErrors<T extends Record<string, { execute?: unknown }>>(tools:
   return tools;
 }
 
+/* Step messages handed to repairToolCall end with the assistant's own tool-call parts still
+   UNRESOLVED (the SDK hasn't executed them yet). generateText rejects a conversation that ends
+   on an open tool call (AI_MissingToolResultsError), so strip every tool-call part that has no
+   matching tool-result, and drop the messages left empty by that. The malformed call itself is
+   already quoted in the repair instruction, so the model loses nothing it needs. */
+function sanitizeRepairMessages(messages: ModelMessage[]): ModelMessage[] {
+  const resolved = new Set<string>();
+  for (const m of messages) {
+    if (m.role !== "tool" || !Array.isArray(m.content)) continue;
+    for (const p of m.content as Array<{ type?: string; toolCallId?: string }>) {
+      if (p.type === "tool-result" && p.toolCallId) resolved.add(p.toolCallId);
+    }
+  }
+  const out: ModelMessage[] = [];
+  for (const m of messages) {
+    if (!Array.isArray(m.content)) {
+      out.push(m);
+      continue;
+    }
+    const content = (m.content as Array<{ type?: string; toolCallId?: string }>).filter(
+      (p) => p.type !== "tool-call" || (p.toolCallId ? resolved.has(p.toolCallId) : false));
+    if (content.length === 0) continue; // an assistant message that only carried stripped calls
+    out.push({ ...m, content } as ModelMessage);
+  }
+  return out;
+}
+
 // SECURITY — system-prompt-leak + prompt-injection guard. Prepended to EVERY model
 // system prompt (highest priority). Prompt-level defense is a strong deterrent, not a
 // cryptographic guarantee, but it stops the casual "tell me the above text" leak and the
@@ -3099,6 +3129,85 @@ async function runTurn(req: Request): Promise<Response> {
     // That prevents a clipped 120k body from wasting prompt budget or acting like instructions.
     messages: await convertToModelMessages(modelMessages as typeof messages),
     tools: guardToolErrors(tools),
+    // TOOL-CALL REPAIR — without this, the turn DIES the moment the model emits a tool
+    // argument that fails JSON parse / schema validation (AI_InvalidToolInputError → the
+    // whole stream errors → "Couldn't build the page"). DeepSeek in particular truncates a
+    // big build_report JSON when the output budget runs out mid-argument. The SDK re-invokes
+    // us on every failed call; we ask the SAME primary model (never a different one) to
+    // re-emit ONLY the fixed call given the schema + the exact validation error, and hand
+    // the repaired call back. Returning null leaves today's behavior untouched (the original
+    // error surfaces), so a model that can't fix its own JSON in one pass fails as before —
+    // it just doesn't take the whole turn down with it.
+    repairToolCall: async ({ toolCall, inputSchema, error }) => {
+      // Unknown tool names have no schema to repair against — don't guess one.
+      if (!(toolCall.toolName in tools)) return null;
+      try {
+        const schema = await inputSchema({ toolName: toolCall.toolName });
+        // The truncation usually lands MID-narrative, so the model needs the conversation
+        // (analyze_data's measured output, the user's ask) to REBUILD the complete call —
+        // not merely to close the JSON, which yields a title-only stub. Full-context repair
+        // is the difference between a real report and a wall of empty cards.
+        const repairInstruction = [
+          `The assistant emitted a tool call that failed validation for tool "${toolCall.toolName}".`,
+          "It was TRUNCATED mid-JSON — you must COMPLETE/REBUILD the full input the assistant",
+          "intended, using the conversation (especially analyze_data's measured findings).",
+          "Quote only numbers and counts that actually appear in the conversation; never",
+          "invent statistics.",
+          "",
+          `Validation error: ${error instanceof Error ? error.message : String(error)}`,
+          "",
+          `The tool's expected input JSON Schema:`,
+          JSON.stringify(schema),
+          "",
+          `The assistant's INVALID input (may be truncated):`,
+          String(toolCall.input).slice(0, 8000),
+          "",
+          `Reply with ONLY the repaired call as a single JSON object in exactly this shape:`,
+          `{"toolName": "${toolCall.toolName}", "input": { ...complete fixed arguments... }}`,
+          `"input" must strictly match the JSON Schema above — fill EVERY narrative field`,
+          `(subtitle, summary, takeaways, tiles, chart1, chart2, quotes, recommendations,`,
+          `caveats, footer, ...) the conversation supports.`,
+        ].join("\n");
+        const { text } = await generateText({
+          model: built[0],
+          maxRetries: 2,
+          abortSignal: req.signal,
+          system:
+            "You are repairing an invalid assistant tool call. Reply with ONLY one JSON " +
+            "object and nothing else — no code fences, no commentary, no explanation.",
+          messages: sanitizeRepairMessages(messages).concat([
+              {
+                role: "user",
+                content: repairInstruction,
+              },
+            ]),
+        });
+        const cleaned = String(text).trim().replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+        const repaired = JSON.parse(cleaned) as {
+          toolName?: unknown;
+          input?: unknown;
+        };
+        if (
+          !repaired ||
+          typeof repaired !== "object" ||
+          repaired.toolName !== toolCall.toolName ||
+          typeof repaired.input !== "object" ||
+          repaired.input === null
+        ) {
+          console.warn("[aichat] repair returned unexpected shape:", String(text).slice(0, 300));
+          return null;
+        }
+        return {
+          type: "tool-call",
+          toolCallId: toolCall.toolCallId,
+          toolName: toolCall.toolName,
+          input: JSON.stringify(repaired.input),
+        };
+      } catch (repairErr) {
+        console.warn("[aichat] tool-call repair failed:", repairErr);
+        return null;
+      }
+    },
     stopWhen: stepCountIs(MAX_STEPS),
     // Composer Cancel aborts this request's signal — forward it so the provider call (and
     // any in-flight tool fetch) actually stops instead of continuing to burn tokens/steps

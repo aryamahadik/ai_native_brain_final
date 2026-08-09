@@ -1053,8 +1053,10 @@ const AssistantMessage: FC = () => {
                 return (
                   // Ghost variant: no border box — just the trigger text + a
                   // collapsible dropdown. `streaming` auto-opens a live preview
-                  // while thinking and auto-collapses when the answer starts.
-                  <ReasoningRoot variant="ghost" streaming={running}>
+                  // while thinking; `defaultOpen` keeps the reasoning EXPANDED
+                  // after the answer lands (single-model DeepSeek thinking is
+                  // visible, per the user — collapse with a click is still free).
+                  <ReasoningRoot variant="ghost" streaming={running} defaultOpen>
                     <ReasoningTrigger active={running} />
                     <ReasoningContent aria-busy={running}>
                       <ReasoningText>{children}</ReasoningText>

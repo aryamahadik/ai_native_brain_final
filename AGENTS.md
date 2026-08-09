@@ -5,6 +5,24 @@ graph; read path lets the AI answer "why is X happening?" by traversing it inste
 of reading all the data. This file is the **design spec for the KG phase (§2–§6)**.
 It is the source of truth — keep it updated as decisions change.
 
+> **2026-08-09 — ONE model, ONE brain (supersedes the multi-model sections below, esp. §0d
+> jury / §0r-4 nemotron read-path):** every AI call — chat (with tools + loops), the
+> read/investigation path (R0-R11 incl. the R5 Node-Jury), Act/initiative/Decide helpers,
+> reports, memory — funnels through `brain/llm_core` (`PRODUCT_CHAIN = [PRIMARY_MODEL]`,
+> retry, **never swap**) on **DeepSeek V4 Flash (deepseek-ai/DeepSeek-V4-Flash-0731) via
+> DeepInfra** (`LLM_PROVIDER=deepinfra`). The ministral-3b jury swarm, the Nemotron/gpt-oss
+> fallback family and the Kimi final are removed from the daily path. Rollback lanes stay
+> dormant and documented: a slash-less `READ_JURY_MODEL`/`READ_SMALL_MODEL` pin re-activates
+> the legacy Mistral-key-pool jury path in `brain/read/llm.py`; per-call `model=` args to
+> `_nvidia_complete`/`_llm` are advisory-only (the chain ignores them); the OpenRouter
+> provider profile stays in `brain/provider.py` only as chain scaffolding (`primary_ok:False`).
+> Keys for non-primary providers may remain in `.env` but are unused on daily paths.
+> Jury discipline unchanged: 3 votes @temp0 + seed, verbatim-span grounding, json_mode
+> (`reasoning_effort="none"` on jury votes — thinking is waste on a categorical pick and
+> eats the 280-token budget). Spawn env now pins `READ_*_MODEL`/`READ_JURY_MODEL`/
+> `READ_SMALL_MODEL` to the primary; `READ_REASONING_MODEL`/`READ_REASONING_PROVIDER` in
+> `.env` are stale and inert (no code consumer).
+
 ---
 
 ## 0a. Codebase authority for Act + Chat (built 2026-07-12)
@@ -2880,6 +2898,65 @@ visible retryable preview-fetch error rather than a permanent spinner. Coverage:
 `tools/verify_aichat_reliability.py`. The supplied 60 KB Markdown guide renders fully (25 headings,
 22 TOC entries); the supplied 149 KB Jiffy scrape is read as all 98 records, never its capped chat
 copy.
+
+## 0v. AI CHAT — tool-call AUTO-REPAIR (2026-08-09)
+
+A model that emits a tool argument which fails JSON parse / zod validation used to kill the ENTIRE
+turn: `AI_InvalidToolInputError` errored the stream → the UI said "Couldn't build the page" with an
+empty report. First seen on DeepSeek V4 Flash mid-turn: the `build_report` argument was TRUNCATED
+mid-narrative (`{"narrative":{"title":"What customers are actually saying about Jiffy Shirts` — no
+closing JSON), and the whole chat turn died.
+
+**Fix (`frontend/app/api/aichat/route.ts`): `streamText({ repairToolCall })`** — a native AI SDK 7
+option we were not using. On every failed tool call the SDK re-invokes us instead of failing; we
+RE-INVOKE THE SAME PRIMARY MODEL (`built[0]` — never a different model, single-brain doctrine) via
+`generateText`, feeding it: the validation error, the tool's JSON Schema (`inputSchema({toolName})`),
+the truncated input, and — critically — the FULL STEP MESSAGES, so it can REBUILD the complete
+`build_report` narrative from analyze_data's measured findings rather than merely closing the JSON
+(which produced a title-only stub). The reply must be exactly `{"toolName": "...", "input": {...}}`;
+fence stripping + shape checks guard it. Failure of the repair (unparseable reply, wrong toolName,
+missing input, unknown tool name — which has no schema to repair against) returns `null`, so the SDK
+falls back to surfacing the ORIGINAL error exactly as before today: the repair can ONLY help.
+
+**Two gotchas (both found by live testing):** (1) `generateText` rejects an assistant message that
+ends on an UNRESOLVED tool-call part (`AI_MissingToolResultsError`) — and the step messages handed to
+`repairToolCall` end exactly like that (the SDK hasn't executed the call yet). `sanitizeRepairMessages`
+strips every tool-call part with no matching tool-result and drops messages left empty (the malformed
+call is already quoted in the instruction, so nothing is lost). (2) `generateText`'s prompt validation
+requires tool-result `output` to carry a `type: "json"` discriminator wrapper in ModelMessage[] — only
+relevant to hand-built test conversations; SDK-produced messages already comply.
+
+**Verified LIVE against DeepInfra** (replay of the exact failure): the repair call rebuilt a COMPLETE
+grounded narrative — title, subtitle "98 reviews scraped from smartcustomer.com", 515-char summary, 5
+takeaways, 4 tiles (4.1 / 98 / 33 / 12), both charts with the real star distribution (5★:52…), 3
+negative + 1 positive quotes, 4 recommendations, caveats, footer — every number traceable to
+analyze_data's output (98, 4.1, 33, 52 all present; no invented statistics). Repair added ~11-17s to
+the turn. Typecheck clean (`tsc --noEmit` exit 0). Only ONE `streamText` site exists (the agentic
+loop); it now carries the repair.
+
+**Latency fix (2026-08-09):** the CHAT reasoner ran at `DEFAULT_REASONING_EFFORT="low"` on every
+turn — thinking streams BEFORE any visible text, so the model's own preamble was the chat's whole
+perceived latency. Measured live against DeepInfra: first text byte `low`=2–4s (short) / 12–51s
+(chat-length) vs `none`=0.5–0.8s, and ~580–1100 vs 2200–4100 tok/s once streaming (the 51s outlier
+was DeepInfra's then-current partial outage — status.deepinfra.com listed DeepSeek-V4-Flash in
+Partial outage; API itself stayed 100%). The rungs were already documented as noise (non-monotonic;
+"max" bought only tokens — one turn burned 19,319 reasoning chars ≈ 27% of generation). FIX: the
+default is now `"none"` (constants/model.ts); tool calling verified UNBROKEN with reasoning off
+(the agentic loop still emits + executes real tool-call parts; stream opened in ~1.4s). The Chat &
+AI settings effort is still honored by buildModel when set; this only changes where the chat lane
+starts. The residual DeepInfra variance is provider-side (model currently in partial outage), not
+app code.
+
+**MAX THINKING by default (2026-08-09, user re-preference — supersedes the "none" fix above):** the
+user wants the chat reasoner at `DEFAULT_REASONING_EFFORT="max"`. Verified what DeepInfra supports
+before pinning: their OpenAPI documents the enum `["none","minimal","low","medium","high","xhigh",
+"max"]`, and live probes on deepseek-ai/DeepSeek-V4-Flash-0731 showed every rung accepted (no 400)
+with a REAL ladder on substantive prompts — reasoning chars low≈3,186 · medium≈3,411 · high≈6,813 ·
+xhigh≈5,139 · max≈6,480 (max ≈ 2x low). Tool calling confirmed working at "max" (agentic loop
+emitted + executed a real tool call). Known deliberate cost: first text byte ~19s on a chat-length
+prompt at max (thinking streams before text) — the user accepts it. `FALLBACK_MODEL_IDS` remains
+empty; buildModel injects the top-level `reasoning_effort` string, which DeepInfra honors as
+documented.
 
 ## Conventions / environment (for any coding in this repo)
 - Brain pipeline runs in **system `python3`** (torch/EmbeddingGemma); chat server in `.venv`.

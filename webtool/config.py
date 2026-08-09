@@ -306,14 +306,12 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 # what was actually fetched). Deep research fans the worker across MULTIPLE Mistral keys in parallel. ─
 USE_WORKER = _flag("READ_WEB_USE_WORKER", "1")
 WORKER_MODEL = os.environ.get("READ_WEB_WORKER_MODEL", "mistral-small-2506")
-# Agentic DECISIONS (plan HOW MANY queries · SELECT which pages to read · is it enough?) use a
-# stronger reasoning model than the small worker — mistral-small plans only one query and selects
-# "all + enough", which is exactly the shallow behaviour. These are just 1-2 quick calls per round;
-# the BULK search/read/extract still run on the worker (keeps cost/throughput on mistral as intended).
-# NVIDIA gpt-oss (integrate.api.nvidia.com) is currently dead → the web-search DECISIONS (plan/select/
-# enough?) hung and web search failed. Point at the working OpenRouter Nemotron (a ':free'/'openrouter/'
-# slug tells decision_spec() to use the openrouter provider). Knob READ_WEB_DECISION_MODEL.
-DECISION_MODEL = os.environ.get("READ_WEB_DECISION_MODEL", "nvidia/nemotron-3-super-120b-a12b:free")
+# Agentic DECISIONS (plan HOW MANY queries · SELECT which pages to read · is it enough?) now
+# run on THE SAME single model as the whole brain (the chain primary — DeepInfra by default;
+# decision_spec() recognizes the primary slug and routes it to the primary gateway). These are
+# just 1-2 quick calls per round; the BULK search/read/extract still runs on the worker tier.
+# The old nemotron:free pin (rate-limit prone) was removed with the multi-model brain 2026-08-09.
+DECISION_MODEL = os.environ.get("READ_WEB_DECISION_MODEL", _provider.MODEL)
 DECISION_EFFORT = os.environ.get("READ_WEB_DECISION_EFFORT", "low")
 WORKER_TEMPERATURE = float(os.environ.get("READ_WEB_WORKER_TEMP", "0.2"))  # low → grounded, no drift
 MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL", "https://api.mistral.ai/v1/chat/completions")

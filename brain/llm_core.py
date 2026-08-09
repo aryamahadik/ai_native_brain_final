@@ -1,30 +1,23 @@
 """
-brain.llm_core — the ONE reusable multi-provider client + fallback chain for every non-chat AI
-call across the platform (initiatives, reports, pages, investigation, act, scraper, memory,
-metric derivation, everything).
+brain.llm_core — the ONE reusable multi-provider client for every non-chat AI call across the
+platform (initiatives, reports, pages, investigation, act, scraper, memory, metric derivation,
+everything).
 
-The chain (PRIMARY on Fireworks, FALLBACKS on OpenRouter):
-    deepseek-ai/DeepSeek-V4-Flash-0731   (DeepInfra — the PRIMARY; see brain/provider.py)
-      →  nvidia/nemotron-3-ultra-550b-a55b:free   (OpenRouter)
-      →  nvidia/nemotron-3-super-120b-a12b:free   (OpenRouter)
+THE CHAIN IS ONE MODEL (single-model brain, 2026-08-09):
+    deepseek-ai/DeepSeek-V4-Flash-0731   (the PRIMARY; see brain/provider.py — DeepInfra default)
 
-Silent fallback: if a model errors BEFORE emitting content (429 key-limit, 5xx, timeout, or
-bad response), the next model in the chain is tried transparently. Only the LAST model's
-error propagates when the whole chain is down.
+Retry, never swap: if the model errors (429 key-limit, 5xx, timeout, or bad response), the chain
+RETRIES the same model (429/5xx × LLMCORE_RETRIES_PER_MODEL) and raises only when it stays down —
+it never silently switches to a different model/provider. The nemotron:free fallback family was
+removed with the multi-model brain.
 
-TWO PROVIDERS, ONE OpenAI-compatible shape — they differ in exactly THREE ways (all probed live,
-2026-07-15; do not infer these from docs — Fireworks' own 400 message lists a WIDER union than the
-model actually accepts):
-  1. endpoint + key (FIREWORKS_API_KEY vs OPENROUTER_API_KEY)
-  2. REASONING CONTROL — Fireworks takes a TOP-LEVEL `reasoning_effort` STRING and REJECTS
-     OpenRouter's `reasoning:{...}` object (400 "Extra inputs are not permitted, field: 'reasoning'").
-     OpenRouter is the mirror image. So the body is built per-provider, never shared.
-  3. Fireworks' effort enum has NO 'minimal' (400s) and its 'adaptive' is MiniMax-only (400s).
-     int/bool forms are rejected at the gateway ("expected 'string'") → there is NO token-budget
-     form on Fireworks, unlike OpenRouter's `reasoning:{max_tokens:N}`.
-Everything else llm_core sends is identical and VERIFIED on both: json_mode (response_format),
-seed, top_p, temperature, max_tokens, streaming (Fireworks streams `delta.reasoning_content`,
-OpenRouter `delta.reasoning` — the stream parser already reads either).
+The primary's OpenAI-compatible shape (all probed live, 2026-07-15; do not infer from docs):
+  1. endpoint + key from the ONE provider registry (brain/provider.py — switch with LLM_PROVIDER)
+  2. REASONING CONTROL — top-level `reasoning_effort` STRING only; OpenRouter's `reasoning:{...}`
+     object is REJECTED (400 "Extra inputs are not permitted, field: 'reasoning'").
+  3. effort enum has NO 'minimal' (400s) and no token-budget form ("expected 'string'").
+Everything else llm_core sends is identical and VERIFIED: json_mode (response_format), seed,
+top_p, temperature, max_tokens, streaming (`delta.reasoning_content` then `delta.content`).
 
 REASONING LEVEL OUTSIDE AI CHAT: pinned to MAX (`FIREWORKS_PRODUCT_EFFORT`) — the product surfaces
 want the best reasoning, per an explicit product decision. A caller that deliberately turns thinking
@@ -53,16 +46,16 @@ import httpx
 from . import provider
 
 
-# ── The chain (order = capability descending) ───────────────────────────────────
-# HEAD = the PRIMARY provider's model (`brain/provider.py` — DeepInfra by default).
-# TAIL = the unchanged OpenRouter :free fallbacks. Switch the head with LLM_PROVIDER; the
+# ── The chain (ONE model — the single brain, per user decision 2026-08-09) ─────
+# HEAD is the ONLY entry: the PRIMARY provider's model (`brain/provider.py` — DeepInfra by
+# default). The nemotron :free fallbacks were REMOVED with the multi-model brain — if the
+# primary errors the chain RETRIES it (429/5xx × LLMCORE_RETRIES_PER_MODEL) and then raises;
+# it never switches to a different model/provider. Switch the model with LLM_PROVIDER; the
 # slug, URL, key env, output ceiling and reasoning shape all move with it.
 DEEPSEEK_MODEL = provider.MODEL          # name kept: ~6 modules import it by this name
 PRIMARY_MODEL = provider.MODEL           # preferred, provider-neutral alias
 PRODUCT_CHAIN: list[str] = [
     PRIMARY_MODEL,
-    "nvidia/nemotron-3-ultra-550b-a55b:free",
-    "nvidia/nemotron-3-super-120b-a12b:free",
 ]
 
 # Per-model REAL API caps. max_out = the model's ACTUAL max_completion_tokens.
@@ -73,8 +66,6 @@ PRODUCT_CHAIN: list[str] = [
 _MODEL_META: dict[str, dict[str, int]] = {
     PRIMARY_MODEL:                               {"context": provider.CONTEXT,
                                                   "max_out": provider.MAX_OUTPUT},
-    "nvidia/nemotron-3-ultra-550b-a55b:free":     {"context": 1_000_000, "max_out":  65_536},
-    "nvidia/nemotron-3-super-120b-a12b:free":     {"context": 1_000_000, "max_out": 262_144},
 }
 _DEFAULT_MAX_OUT = 32_768   # fallback for a model absent from the meta table
 

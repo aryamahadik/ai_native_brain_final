@@ -327,8 +327,9 @@ def _is_mistral_jury(model):
 def _route_small(model, max_tokens, small):
     """D6 cheap-lane override: when a call site opts in (`small=True`) AND the lane is
     enabled (`config.SMALL_CALLS_ENABLED`), force the model to `config.SMALL_MODEL`
-    (ministral-3b by default — no slash, so it falls straight into the existing dedicated
-    Mistral-key-pool JURY path below, unchanged) and default `max_tokens` to
+    (the chain primary — slash-ful, so it funnels through `brain.llm_core` like every
+    other call; a slash-less `READ_SMALL_MODEL` pin reverts to the legacy Mistral-key-pool
+    jury path for rollback) and default `max_tokens` to
     `config.SMALL_MAX_TOKENS` when the caller didn't specify one. `small=False` (the
     default) or the lane disabled → returns `(model, max_tokens)` UNCHANGED, so every
     existing caller is byte-identical."""
@@ -342,23 +343,24 @@ def _route_small(model, max_tokens, small):
 # ── blocking single call (low-volume stages) ────────────────────────────────────
 def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=None,
              temperature=None, top_p=None, reasoning_effort=None, timeout=None,
-             small=False, repair=None):
-    """One blocking chat completion. NON-JURY models funnel through the product fallback chain
-    (`brain.llm_core.call_llm_with_fallback` — deepseek-v4-flash → nemotron-3-ultra:free →
-    nemotron-3-super:free). Mistral JURY models (ministral-3b-…) keep their dedicated
-    Mistral-key-pool path unchanged (specialized 3B swarm).
+             small=False, repair=None, seed=None):
+    """One blocking chat completion. EVERY model funnels through the product chain
+    (`brain.llm_core.call_llm_with_fallback` — the ONE model: deepseek-v4-flash on DeepInfra).
+    Only an explicit slash-less slug (legacy Mistral jury pin) keeps the old Mistral-key-pool
+    path (specialized 3B swarm, kept strictly for rollback).
 
-    `small=True` (opt-in, default False) routes this ONE call to the cheap ministral-3b
-    lane regardless of `model=` — for genuinely small/structured calls (classification,
-    ranking, dedup, short JSON/enum picks); see `_route_small`. `repair=` is an optional
-    `dict -> dict` callback applied to a successful json_mode parse (see `_apply_repair` /
-    `make_flex_repair`) to tolerate small-model schema drift.
+    `small=True` (opt-in, default False) routes this ONE call to `SMALL_MODEL` (the same
+    single model) regardless of `model=` — for genuinely small/structured calls
+    (classification, ranking, dedup, short JSON/enum picks); see `_route_small`. `repair=` is
+    an optional `dict -> dict` callback applied to a successful json_mode parse (see
+    `_apply_repair` / `make_flex_repair`) to tolerate schema drift. `seed=` overrides the
+    canonical fixed seed (per-vote samples use it).
 
     Returns parsed dict/list when json_mode=True, else the raw text string.
     Raises LLMError only after all retries are exhausted."""
     model, max_tokens = _route_small(model, max_tokens, small)
     messages = _messages(user, system)
-    # NON-JURY → the product fallback chain. Preserves the caller's JSON/timeout/effort/max_tokens.
+    # NON-JURY → the product chain. Preserves the caller's JSON/timeout/effort/max_tokens.
     if not _is_mistral_jury(model):
         try:
             from .. import llm_core
@@ -369,7 +371,7 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
                 messages,
                 max_tokens=max_tokens,
                 reasoning_effort=reasoning_effort,
-                seed=config.LLM_SEED,
+                seed=config.LLM_SEED if seed is None else int(seed),
                 json_mode=bool(json_mode),
                 temperature=(config.LLM_TEMPERATURE if temperature is None else float(temperature)),
                 top_p=(1.0 if top_p is None else float(top_p)),
@@ -383,8 +385,9 @@ def complete(user, *, model, system=None, json_mode=False, max_tokens=None, key=
                 raise LLMError(f"unparseable JSON: {str(text)[:160]}")
             return _apply_repair(parsed, repair)
         return text
-    # JURY MISTRAL PATH — unchanged (dedicated key pool + 3B swarm); ALSO the path any
-    # `small=True` call lands on (SMALL_MODEL is slash-less by default).
+    # LEGACY Mistral-jury path — survives ONLY for an explicit slash-less READ_JURY_MODEL/
+    # READ_SMALL_MODEL pin (rollback). Both constants now default to the chain primary, so
+    # the chain branch above is the daily path.
     use_json = json_mode
     last_err = None
     for attempt in range(config.LLM_MAX_RETRIES):
@@ -454,12 +457,12 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
                     temperature=None, top_p=None, reasoning_effort=None,
                     on_reasoning=None, on_content=None, default=None,
                     small=False, repair=None):
-    """Streaming chat completion. NON-JURY models stream through the product fallback chain
-    (`brain.llm_core.stream_llm_with_fallback`); Mistral jury models keep their dedicated path.
-    Calls on_reasoning(delta) / on_content(delta) as tokens arrive; returns the final answer
-    text (parsed if json_mode). On any stream failure the wrapper falls back to the next model
-    in the chain BEFORE any content byte is emitted, and to the blocking complete() only when
-    the whole chain streams empty.
+    """Streaming chat completion. EVERY model streams through the product chain
+    (`brain.llm_core.stream_llm_with_fallback` — the ONE model, DeepSeek V4 Flash on DeepInfra);
+    only an explicit slash-less slug keeps the legacy Mistral path. Calls on_reasoning(delta) /
+    on_content(delta) as tokens arrive; returns the final answer text (parsed if json_mode).
+    On any stream failure the wrapper retries the chain BEFORE any content byte is emitted, and
+    falls back to the blocking complete() only when the chain streams empty.
 
     `small=True` routes to the cheap ministral-3b lane (see `complete()` / `_route_small`);
     `repair=` tolerant-JSON callback applied to a successful json_mode parse."""
@@ -497,7 +500,7 @@ def complete_stream(user, *, model, system=None, json_mode=False, max_tokens=Non
                             reasoning_effort=reasoning_effort, repair=repair)
         except LLMError:
             return default
-    # JURY MISTRAL PATH — unchanged; ALSO the path any `small=True` call lands on.
+    # LEGACY Mistral path — only for an explicit slash-less pin (rollback).
     for attempt in range(config.LLM_MAX_RETRIES):
         _check_deadline()   # halt the whole run if it already blew its budget (don't start a new call)
         try:
@@ -767,7 +770,13 @@ LAST_JURY_STATS = {}
 
 def judge_batch(prompts, *, model=None, votes=None, system=None, json_mode=True,
                 max_tokens=None, on_progress=None):
-    """Fan out `prompts` × `votes` async calls across the key pool.
+    """Run the jury over `prompts`, `votes` times each.
+
+    SINGLE-MODEL brain (the daily path): `model` carries a slash (JURY_MODEL defaults to the
+    chain primary — DeepSeek V4 Flash on DeepInfra) → a threaded fan-out where EVERY vote goes
+    through `complete()` → the ONE model, with per-vote seeds. No extra keys, no extra models.
+    The Mistral multi-key AIMD fan-out survives only for an explicit slash-less READ_JURY_MODEL
+    pin (legacy rollback).
 
     Returns a list aligned with `prompts`; each entry is a list of `votes` results
     (parsed dict when json_mode, else text; None for any vote that failed). Never
@@ -777,19 +786,78 @@ def judge_batch(prompts, *, model=None, votes=None, system=None, json_mode=True,
         return []
     model = model or config.JURY_MODEL
     votes = votes or config.JURY_VOTES
-    if not _KEYS:
-        raise LLMError("No Mistral API key configured for the jury")
-    stats = {}
+    if "/" not in str(model):            # legacy Mistral-jury fan-out (explicit slash-less pin)
+        if not _KEYS:
+            raise LLMError("No Mistral API key configured for the jury")
+        stats = {}
+        try:
+            return asyncio.run(_judge_batch_async(
+                prompts, model=model, votes=votes, system=system, json_mode=json_mode,
+                max_tokens=max_tokens, on_progress=on_progress, stats=stats))
+        finally:
+            # accumulate across cascade chunks / frontier waves within one investigation
+            for k, v in stats.items():
+                if isinstance(v, (int, float)) and isinstance(LAST_JURY_STATS.get(k), (int, float)):
+                    LAST_JURY_STATS[k] = LAST_JURY_STATS[k] + v
+                else:
+                    LAST_JURY_STATS[k] = v
+    return _judge_batch_primary(prompts, model=model, votes=votes, system=system,
+                                json_mode=json_mode, max_tokens=max_tokens,
+                                on_progress=on_progress)
+
+
+def _judge_batch_primary(prompts, *, model, votes, system, json_mode, max_tokens, on_progress):
+    """The single-model jury: `prompts` × `votes` threaded calls through `complete()` — every
+    vote on the ONE brain (the product chain, DeepInfra by default). votes>1 keeps its
+    per-vote seeds so the samples are genuine self-consistency votes (same design as the old
+    Mistral fan-out); votes==1 keeps the canonical reproducible seed. A modest worker cap
+    respects the gateway's per-account concurrency; the chain retries 429/5xx internally, so a
+    failed vote surfaces as None and is counted as `vote_errors` downstream."""
+    from concurrent.futures import ThreadPoolExecutor
+    total = len(prompts) * votes
+    results = [[None] * votes for _ in prompts]
+    done, errs = [0], [0]
+    done_lock = threading.Lock()
+
+    def one(i, v):
+        seed = config.LLM_SEED + (v * config.JURY_VOTE_SEED_STRIDE if votes > 1 else 0)
+        try:
+            results[i][v] = complete(prompts[i], model=model, system=system,
+                                     json_mode=json_mode, max_tokens=max_tokens,
+                                     reasoning_effort="none",   # temp-0 categorical pick — thinking is pure waste + would eat the 280-token budget
+                                     seed=seed)
+        except HaltError:
+            raise
+        except LLMError:
+            errs[0] += 1
+            results[i][v] = None
+        with done_lock:
+            done[0] += 1
+            if on_progress:
+                try:
+                    on_progress(done[0], total)
+                except Exception:
+                    pass
+
+    workers = max(1, min(total, config.JURY_CONCURRENCY or 8))
+    executor = ThreadPoolExecutor(max_workers=workers)
     try:
-        return asyncio.run(_judge_batch_async(
-            prompts, model=model, votes=votes, system=system, json_mode=json_mode,
-            max_tokens=max_tokens, on_progress=on_progress, stats=stats))
+        futures = [executor.submit(one, i, v)
+                   for i in range(len(prompts)) for v in range(votes)]
+        for f in futures:
+            try:
+                f.result()              # HaltError propagates → clean batch abort
+            except HaltError:
+                raise
+            except Exception:
+                pass
     finally:
-        # accumulate across cascade chunks / frontier waves within one investigation
-        for k, v in stats.items():
-            if isinstance(v, (int, float)) and isinstance(LAST_JURY_STATS.get(k), (int, float)):
-                LAST_JURY_STATS[k] = LAST_JURY_STATS[k] + v
-            else:
-                LAST_JURY_STATS[k] = v
+        executor.shutdown(wait=False)
+    # observability receipt for the stage card (same keys as the Mistral fan-out reports)
+    LAST_JURY_STATS["sent"] = total - errs[0]
+    LAST_JURY_STATS["transport_errors"] = errs[0]
+    LAST_JURY_STATS["429"] = LAST_JURY_STATS.get("429", 0)
+    LAST_JURY_STATS["final_rates"] = []
+    return results
 
 

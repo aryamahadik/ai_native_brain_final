@@ -48,18 +48,16 @@ HTTP_BACKOFF = 0.5        # seconds, doubled each retry
 # Which provider serves the primary is decided in ONE place — see brain/provider.py (LLM_PROVIDER).
 from . import provider as _provider          # noqa: E402  (dependency-free, stdlib only)
 
-# ── Models: DeepSeek V4 Flash is THE read-path PRIMARY (with a silent fallback chain) ──
-# Every non-jury read-path LLM call (R0-R3 router/decompose/scope, R8 hypothesize, R8.5 agent,
+# ── Models: DeepSeek V4 Flash on DeepInfra is THE model — ONE brain, everything ──
+# Every read-path LLM call (R0-R3 router/decompose/scope, R5 jury, R8 hypothesize, R8.5 agent,
 # R9 debate, R10 cited synth, the metric sidecar, topic naming) funnels through
-# `brain.llm_core.call_llm_with_fallback` — the product chain:
+# `brain.llm_core.call_llm_with_fallback` — the SINGLE-model product chain:
 #   deepseek-ai/DeepSeek-V4-Flash-0731 (DeepInfra — switch with LLM_PROVIDER, see brain/provider.py)
-#     → nvidia/nemotron-3-ultra-550b-a55b:free → nvidia/nemotron-3-super-120b-a12b:free (OpenRouter)
-# The Node-Jury stays on Mistral ministral-3b (JURY_MODEL) — its dedicated 3B swarm is untouched.
+# No fallback models: if the primary is down the chain retries it, it never switches to a
+# different model/provider. The kimi/nemotron/gpt-oss era is over (single-model brain, 2026-08-09).
 # The constant name GPTOSS_MODEL is kept for minimal blast radius (~10 downstream READ_* pins
-# default to it); its VALUE names the CHAIN PRIMARY, but the actual dispatch in read/llm.py
-# ignores the specific slug for non-jury models and walks the chain.
-# MUST contain a slash: read/llm.py treats a slash-less slug as a Mistral JURY model and would
-# route it OFF the chain onto the Mistral key pool.
+# default to it); its VALUE names the chain primary and read/llm.py dispatches via the chain.
+# MUST contain a slash: read/llm.py treats a slash-less slug as the legacy Mistral jury tier.
 GPTOSS_MODEL   = os.environ.get("READ_GPTOSS_MODEL") or _provider.MODEL
 NVIDIA_API_URL = os.environ.get("NVIDIA_API_URL", "https://integrate.api.nvidia.com/v1")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")  # set in .env — never hardcode
@@ -572,33 +570,33 @@ if not MISTRAL_KEYS:                       # fall back to the single shared key
 MISTRAL_API_URL = os.environ.get("MISTRAL_API_URL",
                                  "https://api.mistral.ai/v1/chat/completions")
 
-# ── Models per stage (the cost principle: cheap breadth, strong depth) ─────────
-# Every stage runs on gpt-oss-120b; the JURY alone stays on Mistral ministral-3b.
+# ── Models per stage (the cost principle: one model, one brain) ─────────
+# Every stage runs on the single chain primary (DeepSeek V4 Flash / DeepInfra).
 # Explicit env overrides still win.
 READ_ROUTER_MODEL = os.environ.get("READ_ROUTER_MODEL", GPTOSS_MODEL)          # R0 router + R1 decompose
-JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   "ministral-3b-2512")   # R5 node swarm — the ONLY Mistral model
+# R5 Node-Jury — now runs ON THE SAME single model (it must carry a slash so read/llm.py routes
+# it through the chain; a slash-less pin re-activates the legacy Mistral key pool, kept only for
+# explicit rollback). The 3-vote consensus + verbatim-span grounding lock is unchanged — only the
+# model behind it is the one brain (2026-08-09: ministral-3b swarm removed by user decision).
+JURY_MODEL        = os.environ.get("READ_JURY_MODEL",   GPTOSS_MODEL)          # R5 node jury — the single model
 SYNTH_MODEL       = os.environ.get("READ_SYNTH_MODEL",  GPTOSS_MODEL)          # R8/R9 + chat (depth); R10 narrative now uses FINAL_MODEL below
-# R10 FINAL cited answer — now uses the SAME product fallback chain (deepseek → nemotron-ultra:free
-# → nemotron-super:free) via `brain.llm_core.call_llm_with_fallback`. The legacy Kimi pin is
-# retained here as a name label; the actual dispatch in `read/llm.py` ignores it (non-jury models
-# all route through the chain). Overridable via READ_FINAL_MODEL if needed.
+# R10 FINAL cited answer — the SAME single model via `brain.llm_core.call_llm_with_fallback`.
+# The legacy Kimi pin label is retained in the name only; actual dispatch in `read/llm.py`
+# routes every chain model by provider. Overridable via READ_FINAL_MODEL if needed.
 FINAL_MODEL       = os.environ.get("READ_FINAL_MODEL", GPTOSS_MODEL)
-KIMI_MAX_TOKENS   = int(os.environ.get("READ_KIMI_MAX_TOKENS", "32768"))        # kimi completion cap (probed: NVIDIA accepts 32k+; 16k starved the answer — thinking ate ~all of it → truncated prose → fallback)
+KIMI_MAX_TOKENS   = int(os.environ.get("READ_KIMI_MAX_TOKENS", "32768"))        # legacy cap name kept for back-compat
 
 # ── D6: cheap-lane routing for SHORT/STRUCTURED calls (opt-in per call site) ───
-# The jury (JURY_MODEL) already proved ministral-3b is fine for short, structured,
-# categorical work at temp=0. This generalizes that lane to OTHER call sites that are
+# The jury path proved a temp=0 categorical picker is reliable for short, structured,
+# closed-option JSON work. This lane generalizes that to OTHER call sites that are
 # genuinely small+structured — classification / ranking / dedup / menu-locked or
-# closed-option JSON picks — so the big reasoning chain (GPTOSS_MODEL → llm_core's
-# deepseek/Nemotron fallback chain) is reserved for real hypothesize/debate/synthesize
-# work, per the §11 COST PRINCIPLE ("cheap encoders on the bulk, LLM only on the hard
-# ~5%"). STRICTLY OPT-IN: nothing routes here unless a call site passes
+# closed-option JSON picks. STRICTLY OPT-IN: nothing routes here unless a call site passes
 # `llm.complete(..., small=True)` (or complete_safe/complete_stream) — every existing
 # caller that never sets `small=` is 100% unaffected. READ_SMALL_CALLS=0 is a global
-# kill switch: `small=True` then silently falls back to the caller's own `model=`
-# (behaves as if `small` were never passed) — for instantly disabling the lane on a
-# call site that turns out to need real reasoning, without touching that call site.
-SMALL_MODEL          = os.environ.get("READ_SMALL_MODEL", JURY_MODEL)          # ministral-3b-2512 — same Mistral key pool + AIMD-free round-robin as the jury's complete() path
+# kill switch: `small=True` then silently falls back to the caller's own `model=`.
+# The lane runs on the ONE model too (SMALL_MODEL = the chain primary; the old
+# ministral-3b cheap tier was removed with the multi-model brain, 2026-08-09).
+SMALL_MODEL          = os.environ.get("READ_SMALL_MODEL", GPTOSS_MODEL)          # the single model — chain primary
 SMALL_CALLS_ENABLED  = os.environ.get("READ_SMALL_CALLS", "1") not in ("0", "false", "False")
 SMALL_MAX_TOKENS     = int(os.environ.get("READ_SMALL_MAX_TOKENS", "512"))     # short structured JSON/enum output only — NOT for prose/synthesis
 
