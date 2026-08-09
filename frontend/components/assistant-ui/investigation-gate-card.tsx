@@ -1048,10 +1048,14 @@ export const InvestigationScrapeConfigCard: ToolCallMessagePartComponent<GateArg
   const closeAsk = useDockQuestion((s) => s.close);
 
   // `addResult` is a fresh closure every render — keep it in a ref and hand the dock a STABLE
-  // wrapper so the form isn't re-registered on every unrelated render.
+  // wrapper so the form isn't re-registered on every unrelated render. The form awaits a
+  // Promise<boolean> (same contract as scrape-config-card); the SDK's addResult is void.
   const addResultRef = useRef(addResult);
   addResultRef.current = addResult;
-  const commit = useCallback((r: GateResult) => addResultRef.current(r), []);
+  const commit = useCallback(async (r: GateResult): Promise<boolean> => {
+    addResultRef.current(r);
+    return true;
+  }, []);
 
   const pending = !result && status?.type !== "incomplete";
   /* COMPOSE THE CARD, THEN OPEN IT. The attachment list is fetched HERE rather than inside the form
