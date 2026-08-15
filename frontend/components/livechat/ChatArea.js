@@ -437,7 +437,13 @@ export default function ChatArea({
 
       <Composer
         placeholder={isDM ? `Message ${title}` : `Message #${title}`}
-        onSend={(m) => { onSend(m); }}
+        // Pass the handler STRAIGHT THROUGH. It is an async function whose return value is a
+        // contract the Composer depends on: a saved message on success, null on a rejected send,
+        // undefined when there is no view. A wrapper of the form `(m) => { onSend(m); }` calls it
+        // correctly but discards that value, so `await onSend(...)` in Composer.doSend resolved to
+        // undefined on EVERY send — falsy — and restoreDraft() put the text back into the box after
+        // a message that had in fact posted. The send worked; only the composer thought it failed.
+        onSend={onSend}
         onTyping={onTyping}
         replyTo={replyTo}
         onCancelReply={() => setReplyTo(null)}

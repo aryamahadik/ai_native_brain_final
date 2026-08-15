@@ -104,8 +104,16 @@ export default function ComposeView({
      member set, so a concurrent create can never fork a duplicate). Then the full conversation
      opens in place of this compose surface. */
   const sending = useRef(false);
+  // The Composer READS this return value: a truthy result means "sent, drop the draft", and a falsy
+  // one means "keep the draft so the text is not lost". Returning nothing therefore reads as a
+  // failure on EVERY send and puts the message back in the box after it has already posted — which
+  // is what it used to do here, on the first message of a new conversation.
+  //
+  // ⚠️ `sending.current = false` MUST stay in a `finally`. It used to sit after the try/catch, where
+  // a plain `return` inside the try would skip it and leave the guard latched true — every later
+  // send silently refused by line 1 of this function.
   const onSend = async (payload) => {
-    if (!picked.length || sending.current) return;
+    if (!picked.length || sending.current) return null;
     sending.current = true;
     try {
       let room = match;
@@ -120,10 +128,15 @@ export default function ComposeView({
         }
       }
       if (!room) throw new Error('Could not start the conversation');
-      await api.sendMessage({ ...payload, scope: 'room', parent_id: room.id });
+      const saved = await api.sendMessage({ ...payload, scope: 'room', parent_id: room.id });
       onRoomReady && onRoomReady(room);
-    } catch (e) { toast(e.message || 'Could not send', { type: 'error' }); }
-    sending.current = false;
+      return saved || true;
+    } catch (e) {
+      toast(e.message || 'Could not send', { type: 'error' });
+      return null;
+    } finally {
+      sending.current = false;
+    }
   };
 
   const people = picked.map((id) => rosterMap[id]).filter(Boolean);
