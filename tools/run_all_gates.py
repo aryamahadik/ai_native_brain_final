@@ -41,10 +41,17 @@ SYSTEM = Path("/Library/Frameworks/Python.framework/Versions/3.12/bin/python3")
 if not SYSTEM.exists():                       # a Linux box / a differently-installed 3.12
     SYSTEM = Path(shutil.which("python3.12") or shutil.which("python3") or sys.executable)
 
+NODE = Path(shutil.which("node") or "/usr/local/bin/node")
+
 # module, interpreter, extra args.
 #   "venv"   — pure source/structure gates; no browser, no curl_cffi.
 #   "system" — needs selenium_driverless / patchright / curl_cffi, i.e. a REAL browser or the
 #              P6 cheap tier. Under .venv these SKIP, which is a green gate that measured nothing.
+#   "node"   — a JavaScript gate. The FRONTEND half of this product had no way into this suite, so
+#              its gates had to be remembered and run by name, which is the same as not having them:
+#              the livechat send bug and the calendar timezone bug both live in .js and both shipped.
+#              `mod` stays dotted so `--only <basename>` matches exactly as it does for a python
+#              gate; it resolves to <ROOT>/tools/<name>.js.
 GATES = [
     # ⚠️ verify_scraper RE-EXECS ITSELF into the server interpreter (`.venv`) on purpose, so the
     # interpreter named here only decides who launches it. Pinned to venv to match.
@@ -95,6 +102,29 @@ GATES = [
     ("tools.fixtures.scraper.loader",     "system", []),
     ("tools.fixtures.scraper.browser_selftest", "system", []),
     ("tools.scraper_e2e",                 "system", []),
+    # ── MEETINGS / CALENDAR ────────────────────────────────────────────────────────────────────
+    # The remote-audio boost silently orphaned the raw MediaStream: a stream no HTMLMediaElement
+    # holds stops being pulled, so the chain read zeroes and fed the element a healthy, SILENT
+    # stream. Every observable said healthy — playing, currentTime advancing, muted:false — which
+    # is why source reading could not find it and why this gate EXECUTES the shipped function.
+    ("tools.verify_meeting_audio",        "system", []),
+    # Join-token TTL read a naive `ends_at` as UTC (a 5-minute token for a 55-minute meeting across
+    # the Americas), finalize could end a meeting from a participant COUNT, and the transcript route
+    # had no consent gate.
+    ("tools.verify_meeting_backend",      "system", []),
+    ("tools.verify_calendar_tz",          "node",   []),
+    # ── LIVE CHAT ──────────────────────────────────────────────────────────────────────────────
+    # A send handler whose return value is a contract; two call sites discarded it, so the composer
+    # restored the draft after a message that had already posted.
+    ("tools.verify_livechat_send",        "node",   []),
+    # ── AVATARS / PRESENCE ─────────────────────────────────────────────────────────────────────
+    # The badge is CUT into the avatar with a mask, so its geometry is a contract between the
+    # component and every host. Hosts broke it five ways: the glyph cut-outs were painted a fixed
+    # surface token (a black ink-blot on Wire in dark, and unfixable on a hovered row), the hole was
+    # punched for a badge that had not resolved yet, a 50% override made nine avatars circles while
+    # the anchor stayed squircle, a 2px nudge moved the masked child out from under its own badge,
+    # and three different palettes drew one status in two greens with in-a-call painted red.
+    ("tools.verify_avatar_presence",      "node",   []),
 ]
 
 _TALLY = re.compile(r"(\d+)\s+passed,\s+(\d+)\s+failed(?:,\s+(\d+)\s+skipped)?")
@@ -122,10 +152,14 @@ def _failing_names(text: str) -> list[str]:
 def run_gate(mod: str, interp: Path, extra: list[str], outdir: Path) -> dict:
     log = outdir / (mod.replace(".", "_") + ".log")
     t0 = time.time()
-    p = subprocess.run([str(interp), "-m", mod, *extra], cwd=str(ROOT),
-                       capture_output=True, text=True)
+    # A node gate is a FILE, not an importable module. `mod` stays dotted purely so `--only
+    # <basename>` behaves identically for both kinds; it resolves here to <ROOT>/tools/<name>.js.
+    is_node = interp == NODE
+    argv = ([str(interp), str(ROOT / (mod.replace(".", "/") + ".js")), *extra] if is_node
+            else [str(interp), "-m", mod, *extra])
+    p = subprocess.run(argv, cwd=str(ROOT), capture_output=True, text=True)
     body = (p.stdout or "") + (("\n[stderr]\n" + p.stderr) if p.stderr else "")
-    log.write_text(f"$ {interp} -m {mod} {' '.join(extra)}\n"
+    log.write_text(f"$ {' '.join(argv)}\n"
                    f"exit={p.returncode}  elapsed={time.time() - t0:.1f}s\n\n{body}",
                    encoding="utf-8")
 
@@ -140,7 +174,7 @@ def run_gate(mod: str, interp: Path, extra: list[str], outdir: Path) -> dict:
         # a tooling glitch, which is exactly how a real failure gets scrolled past.
         ok = _E2E_VERDICT.search(body).group(1) == "✓"
         passed, failed, skipped = (1, 0, 0) if ok else (0, 1, 0)
-    return {"mod": mod, "interp": "venv" if interp == VENV else "system",
+    return {"mod": mod, "interp": "node" if is_node else ("venv" if interp == VENV else "system"),
             "exit": p.returncode, "passed": passed, "failed": failed, "skipped": skipped,
             "names": _failing_names(body), "secs": time.time() - t0, "log": log}
 
@@ -154,7 +188,7 @@ def main() -> int:
     ap.add_argument("--outdir", default="")
     a = ap.parse_args()
 
-    for name, p in (("venv", VENV), ("system", SYSTEM)):
+    for name, p in (("venv", VENV), ("system", SYSTEM), ("node", NODE)):
         if not p.exists():
             print(f"✗ the '{name}' interpreter does not exist: {p}\n"
                   f"  Refusing to fall back to `python3` — a gate run under the wrong interpreter "
@@ -183,7 +217,8 @@ def main() -> int:
 
         rows, tp, tf, run_bad = [], 0, 0, False
         for mod, which, extra in gates:
-            r = run_gate(mod, VENV if which == "venv" else SYSTEM, extra, outdir)
+            r = run_gate(mod, NODE if which == "node" else (VENV if which == "venv" else SYSTEM),
+                         extra, outdir)
             rows.append(r)
             tp += r["passed"] or 0
             tf += r["failed"] or 0

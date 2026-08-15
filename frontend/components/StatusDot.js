@@ -13,14 +13,17 @@ export function usePresenceStatus(userId) {
 
 // status id (rich OR coarse) → { color, shape }. shape drives the Discord glyph cut into the disc:
 //   solid = online · crescent = idle/away (moon) · bar = dnd / in-call · ring = offline / invisible.
+// Colours come from the ONE palette in StatusDot.css (`--st-*`), so this badge and the small
+// `.pres--*` inline dots can never drift into two different greens again. The literal is a
+// fallback for the impossible case of the stylesheet not having loaded, and must match it.
 const SPEC = {
-  online:    { color: '#23a55a', shape: 'solid' },
-  away:      { color: '#f0b232', shape: 'crescent' },
-  idle:      { color: '#f0b232', shape: 'crescent' },
-  dnd:       { color: '#f23f43', shape: 'bar' },
-  in_call:   { color: '#9b6ef5', shape: 'bar' },
-  offline:   { color: '#80848e', shape: 'ring' },
-  invisible: { color: '#80848e', shape: 'ring' },
+  online:    { color: 'var(--st-online, #23a55a)',   shape: 'solid' },
+  away:      { color: 'var(--st-away, #f0b232)',     shape: 'crescent' },
+  idle:      { color: 'var(--st-away, #f0b232)',     shape: 'crescent' },
+  dnd:       { color: 'var(--st-dnd, #f23f43)',      shape: 'bar' },
+  in_call:   { color: 'var(--st-in-call, #9b6ef5)',  shape: 'bar' },
+  offline:   { color: 'var(--st-offline, #80848e)',  shape: 'ring' },
+  invisible: { color: 'var(--st-offline, #80848e)',  shape: 'ring' },
 };
 
 /* WHERE THE AVATAR'S EDGE IS, along the bottom-right diagonal — the point the badge's CENTRE sits on
@@ -41,16 +44,32 @@ export function dotAnchor(r) {
 }
 
 // A Discord-accurate presence badge overlaid on an avatar (or inline in a menu). Pass `userId` to
-// track a user's live status, or `status` for a fixed one. `ring` = the surface colour behind the
-// badge — it fills the border AND the shape cut-outs (the moon bite / the dnd bar / the offline
-// hole), exactly like Discord, so the glyph reads at any size. `inline` drops the corner pin.
+// track a user's live status, or `status` for a fixed one. `inline` drops the corner pin.
+//
+// THE GLYPH IS A HOLE, NOT A COLOUR — and that is the whole fix. The cut-outs (the moon bite, the
+// dnd bar, the offline hole) used to be PAINTED with `ring`, a named surface colour defaulting to
+// `var(--bg)`. That is the same guess StatusDot.css already rejected for the gap between badge and
+// avatar, one layer in: the badge sits on a message row, a sidebar, a card, a HOVERED row, in either
+// theme, and no single token is right on more than one of them. It was wrong nearly everywhere —
+// `--bg` is #100f0e in dark, so on Wire's #1a1815 sidebar every crescent and every dnd bar rendered
+// as a hard black ink-blot instead of a notch, which is exactly what "the status logos are messed
+// up" was describing.
+//
+// It does not need a colour at all. `.sd-host` masks a hole out of the avatar of radius
+// `--sd-dot/2 + --sd-gap`, i.e. STRICTLY LARGER than the badge — so there is no avatar anywhere
+// behind the badge, only the page. Leaving the cut-outs transparent shows that real background,
+// whatever it happens to be, on every surface, in both themes, tracking hover for free, with no
+// colour named anywhere and nothing to keep in sync.
+//
+// `ring` is kept for a host that draws a badge with NO `.sd-host` mask (there is none today — all
+// five host patterns pair them), where the avatar IS behind the glyph and must be covered.
 export default function StatusDot({ userId, status, size = 12, ring, className = '', inline = false }) {
   const live = usePresenceStatus(userId);
   const st = status || live;
   const uid = useId();
   if (!st) return null;
   const spec = SPEC[st] || SPEC.online;
-  const ringColor = ring || 'var(--bg)';
+  const ringColor = ring || 'transparent';
   const mid = `sd-${uid.replace(/:/g, '')}`;
   return (
     <svg
@@ -65,7 +84,8 @@ export default function StatusDot({ userId, status, size = 12, ring, className =
         {spec.shape === 'bar' && <rect x="4" y="9.25" width="16" height="5.5" rx="2.75" fill="#000" />}
         {spec.shape === 'ring' && <circle cx="12" cy="12" r="5.4" fill="#000" />}
       </mask>
-      {/* ringColor fills every punched-out area (moon bite / bar / hole) so it reads as a cut-out */}
+      {/* Transparent by default, so every punched-out area shows the REAL surface behind the badge
+          (there is no avatar there — the host masked it away). Only a ring-less host paints it. */}
       <circle cx="12" cy="12" r="12" fill={ringColor} />
       <circle cx="12" cy="12" r="12" fill={spec.color} mask={`url(#${mid})`} />
     </svg>

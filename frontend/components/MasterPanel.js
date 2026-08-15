@@ -458,9 +458,11 @@ export default function MasterPanel({
             <span style={{ ...ART_BOX, width: collapsed ? 28 : 32, height: collapsed ? 28 : 32, borderRadius: 'var(--r)', display: 'inline-flex' }}>
               <Avatar id={user?.avatar} seed={user?.email || user?.name} size={collapsed ? 28 : 32} rounded={false} />
             </span>
-            {/* StatusDot anchors to the .acct__av corner directly (it draws its own colored disc + ring) —
-                NOT inside an overflow:hidden bubble that clipped it and double-painted a green background. */}
-            <StatusDot status={presence} size={collapsed ? 9 : 10} ring="var(--bg-elev)" />
+            {/* StatusDot anchors to the .acct__av corner directly — NOT inside an overflow:hidden
+                bubble that clipped it and double-painted a green background. No `ring`: the glyph
+                cut-outs are transparent and show whatever is actually behind them, which is what
+                keeps them right while this button is hovered (a fixed --bg-elev was not). */}
+            <StatusDot status={presence} size={collapsed ? 9 : 10} />
           </span>
           {!collapsed && (
             <span className="acct__meta">

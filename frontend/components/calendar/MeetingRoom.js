@@ -167,6 +167,39 @@ const MAX_STRIP = 168;
    QUIETER. Re-derive this table before changing any of the four numbers below. */
 const REMOTE_AUDIO_GAIN = 3.0;
 
+/* ⚠️ A REMOTE STREAM ONLY PRODUCES AUDIO WHILE AN HTMLMediaElement HOLDS IT.
+   This is the whole reason the `pump` element below exists, and it is not a defensive nicety — it
+   is the difference between hearing the call and hearing nothing. `createMediaStreamSource()` on a
+   MediaStream that came from an RTCPeerConnection reads SILENCE the moment no media element has
+   that stream as its `srcObject`: the receiver stops being pulled and the Web Audio graph is fed
+   zeroes. Chrome, measured on a real peer-connection loopback (rms of a 440 Hz tone at the node
+   right after the compressor):
+
+       element holds the stream                 rms 0.330
+       element's srcObject replaced             rms 0.011   (a decaying tail)
+       …2 s later                               rms 0.000   ← silent, permanently
+       stream given back to an element          rms 0.341   ← revives, so this is causal
+       element holds it but is MUTED            rms 0.341   ← muting does NOT stop the pull
+
+   The last row is what makes the fix cheap: a muted element is a perfectly good pump. It is also
+   exactly what livekit's own `webAudioMix` does — `RemoteAudioTrack.connectWebAudio` builds its
+   source from `element.srcObject` and then sets `element.muted = true`, leaving the element
+   attached. This function used to REPLACE `el.srcObject` with the boosted stream instead, which
+   orphaned the remote stream and silenced the graph feeding it. Every observable said the call was
+   healthy — the element was playing, `currentTime` advanced, `muted` was false, `volume` was 1, the
+   track was `live` — and it emitted silence. Nothing in the UI could tell you, because nothing was
+   broken; it was faithfully playing a stream that had nothing in it.
+
+   ALSO MEASURED AND REJECTED: keeping one element and tapping the chain to `ctx.destination`
+   through a zero-gain node, on the theory that any audio sink keeps the receiver pulled. It does
+   not — rms 0.000. Only a media element works, so the pump cannot be replaced with a Web Audio
+   node. (Nor can it be dropped in favour of routing to `ctx.destination` outright: see the block
+   above — that plays out of the DEFAULT device and would silently defeat the speaker picker.)
+
+   The element livekit attached stays the OUTPUT one, deliberately: `RemoteAudioTrack.setSinkId`
+   only ever applies to `attachedElements`, so leaving the audible element as the attached one is
+   what keeps the speaker picker working with no extra bookkeeping. */
+
 /* Route one remote audio element through the boost. Returns a function that undoes it, or null if
    the boost could not be applied — in which case the element is left exactly as it was found. */
 function boostAudioElement(ctx, el) {
@@ -174,8 +207,21 @@ function boostAudioElement(ctx, el) {
   // Only ever swap a RUNNING context in. A suspended one produces a silent stream, which would turn
   // "too quiet" into "nothing at all"; the caller retries when the context starts.
   if (!ctx || !raw || ctx.state !== 'running') return null;
-  let src = null, comp = null, gain = null, dest = null;
+  let src = null, comp = null, gain = null, dest = null, pump = null;
   try {
+    /* THE PUMP — see the block above. Muted, so the call is never heard twice, and muted media is
+       exempt from autoplay policy so this can never be the thing a browser blocks. Created BEFORE
+       the source node so the stream is never, even briefly, held by nothing. */
+    pump = document.createElement('audio');
+    pump.muted = true;
+    pump.autoplay = true;
+    pump.setAttribute('data-atmos-audio-pump', '');
+    pump.style.display = 'none';
+    pump.srcObject = raw;
+    (el.parentNode || document.body).appendChild(pump);
+    const pp = pump.play();
+    if (pp && pp.catch) pp.catch(() => { /* muted playback is not blocked; nothing to recover */ });
+
     src = ctx.createMediaStreamSource(raw);
     comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -24;   // above this the loud parts are held back — see the table above
@@ -194,12 +240,24 @@ function boostAudioElement(ctx, el) {
       try { src.disconnect(); comp.disconnect(); gain.disconnect(); } catch { /* ignore */ }
       // put the untouched stream back, but only if we are still the one driving this element
       try { if (el.srcObject === dest.stream) el.srcObject = raw; } catch { /* ignore */ }
+      // and only THEN retire the pump, so the stream is never held by nothing in between
+      releaseAudioPump(pump);
     };
   } catch {
     try { if (dest && el.srcObject === dest.stream) el.srcObject = raw; } catch { /* ignore */ }
     try { if (src) src.disconnect(); } catch { /* ignore */ }
+    releaseAudioPump(pump);
     return null;
   }
+}
+
+/* Retire a pump element. `srcObject = null` first: a playing media element is not collectable, so
+   dropping the node without clearing it would leave the remote stream pulled forever. */
+function releaseAudioPump(pump) {
+  if (!pump) return;
+  try { pump.pause(); } catch { /* ignore */ }
+  try { pump.srcObject = null; } catch { /* ignore */ }
+  try { pump.remove(); } catch { /* ignore */ }
 }
 
 // How long a new voice must hold the floor before the stage yields to them.
@@ -810,6 +868,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
        track would exhaust them in a large call. Created lazily: joining a meeting is a click, so by
        the time any audio arrives the context starts `running` and needs no unlocking. */
     let audioCtx = null;
+    /* The node our <audio> children (and their pumps) were appended into, remembered at append time.
+       Teardown cannot re-derive it: React has usually nulled `audioRef.current` by then. */
+    let audioHost = null;
     const boosts = new Map();
     const ensureCtx = () => {
       if (audioCtx) return audioCtx;
@@ -858,7 +919,9 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
         const el = track.attach();          // livekit creates a dedicated element
         el.autoplay = true;
         el.style.display = 'none';
-        (audioRef.current.parentNode || document.body).appendChild(el);
+        const host = audioRef.current.parentNode || document.body;
+        audioHost = host;                   // remembered so teardown can sweep the pumps it hosts
+        host.appendChild(el);
         audioEls.set(track, el);
         boostOne(track, el);
       } catch { /* ignore */ }
@@ -1011,6 +1074,14 @@ export default function MeetingRoom({ join, eid, isOrganizer, onEndForAll, onClo
       unboostAll();
       audioEls.forEach((el) => { try { el.remove(); } catch { /* ignore */ } });
       audioEls.clear();
+      /* Net for a pump that escaped its `undo` (an exception between appending it and the closure
+         being stored). A pump is MUTED, so a stranded one is inaudible — it would never be noticed,
+         and it would hold a remote stream pulled for the life of the page. Scoped to the node we
+         appended into, so a second room's pumps are never touched. */
+      if (audioHost) {
+        try { audioHost.querySelectorAll('[data-atmos-audio-pump]').forEach(releaseAudioPump); } catch { /* ignore */ }
+        audioHost = null;
+      }
       /* Close the context. A browser allows only a handful per page, so leaving one behind on every
          meeting would eventually stop new calls being boosted at all. */
       if (audioCtx) { try { audioCtx.onstatechange = null; audioCtx.close(); } catch { /* ignore */ } audioCtx = null; }

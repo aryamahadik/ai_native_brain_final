@@ -1,6 +1,6 @@
 'use client';
 import React, { useState, useEffect } from 'react';
-import { Avatar, DocThumb, fmtShort, roomPeerId, presDotClass } from './util';
+import { Avatar, DocThumb, fmtShort, roomPeerId, presDotClass, presLabel } from './util';
 import Icon from './icons';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import { ChannelImagePicker } from './modals';
@@ -329,7 +329,7 @@ export default function DetailsRail({
           <div className="rail-sec lc-prof">
             <Avatar name={pu.name || view.title} id={peer} userId={peer} avatar={pu.avatar} seed={pu.email || pu.name} size={56} />
             <div className="lc-prof__name">{pu.name || view.title}</div>
-            <div className="status center" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}><span className={`pres pres--${presDotClass(st)}`} />{st === 'dnd' ? 'do not disturb' : st}</div>
+            <div className="status center" style={{ fontSize: 'var(--t-xs)', marginTop: 3 }}><span className={`pres pres--${presDotClass(st)}`} />{presLabel(st)}</div>
             <div className="lc-prof__meta">
               {pu.email && <div className="lc-about__row"><span className="faint">Email</span><span>{pu.email}</span></div>}
               {view.room.e2ee && <div className="lc-about__row"><span className="faint">Encryption</span><span>End-to-end</span></div>}

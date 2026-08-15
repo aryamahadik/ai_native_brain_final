@@ -1,6 +1,6 @@
 'use client';
 import React from 'react';
-import { Avatar as RealAvatar } from '@/lib/avatars';
+import { Avatar as RealAvatar, isAgentAvatarId } from '@/lib/avatars';
 import { ChannelImage, isChannelImageId } from '@/lib/channelImages';
 import StatusDot, { dotAnchor } from '@/components/StatusDot';
 import { fileUrl } from '@/lib/livechatApi';
@@ -27,17 +27,29 @@ export function initials(name) {
   return n.slice(0, 2).toUpperCase();
 }
 
-// Map any presence status (rich OR coarse) → one of the 4 defined `.pres--` dot classes
-// (online|away|dnd|offline). The CSS has no .pres--idle / --in_call / --invisible, so the small
-// inline label dots that read straight off the coarse WS `presence` map (which uses `idle`) would
-// otherwise render colourless. Rich away/idle → amber `away`; dnd/in_call → red `dnd`;
-// offline/invisible/unknown → grey `offline`.
+// Map any presence status (rich OR coarse) → a `.pres--` dot class. Every status the app can hold
+// now HAS a class (views.css), reading the same --st-* palette as the avatar badge.
+//
+// `in_call` USED TO BE FOLDED INTO `dnd` HERE, and that painted an in-a-call teammate RED beside
+// the word "do not disturb" while the avatar badge 8px away showed the correct purple — the same
+// person, two contradicting indicators in one header. The fold existed only because `.pres--in_call`
+// did not exist; it does now. An unknown status still falls to `offline` rather than emitting a
+// class with no rule, which would render an invisible dot.
+const PRES_CLASSES = new Set(['online', 'away', 'idle', 'dnd', 'in_call', 'offline', 'invisible']);
 export function presDotClass(status) {
   const s = String(status || 'offline');
-  if (s === 'online') return 'online';
-  if (s === 'away' || s === 'idle') return 'away';
-  if (s === 'dnd' || s === 'in_call') return 'dnd';
-  return 'offline';
+  return PRES_CLASSES.has(s) ? s : 'offline';
+}
+
+// The human label beside that dot. `in_call` and the other underscored ids must never reach the UI
+// raw — the call sites hardcoded a single `dnd → 'do not disturb'` special case and would have
+// printed the literal string "in_call" the moment the fold above was removed.
+const PRES_LABELS = {
+  online: 'online', away: 'away', idle: 'away', dnd: 'do not disturb',
+  in_call: 'in a call', offline: 'offline', invisible: 'offline',
+};
+export function presLabel(status) {
+  return PRES_LABELS[String(status || 'offline')] || 'offline';
 }
 
 // Real user avatar — the same DiceBear character avatars the rest of the workspace uses
@@ -58,7 +70,15 @@ export function Avatar({ name, id, avatar, src, seed, size = 40, status, userId,
   // one to be missed and fall back to a random human cartoon face.
   // `isAgent` is only needed where the `id` is a CONVERSATION id rather than a user id (a DM header /
   // DM sidebar row), where the caller resolves the peer itself.
-  if (isAgent || isAgentId(id) || isAgentId(userId)) {
+  /* `isAgentAvatarId(avatar)` is a SECOND, race-free signal. The other three all depend on
+     AGENT_ID, a module global set once from the livechat bootstrap inside a swallowing try/catch —
+     so any avatar rendered before that lands (or if the payload omits `agent`) defeats all of them
+     at once, and the bot falls through to the HUMAN path: a random DiceBear face plus, because
+     /api/presence knows nothing about it, a permanent grey "offline" ring. That is precisely what
+     agentBrand's own comment says must never happen. The reserved avatar id travels ON the roster
+     row, so it is already there on the first frame; `lib/avatars` keeps it allowlisted so a user
+     cannot masquerade by picking it. A roster that does not carry it makes this a no-op. */
+  if (isAgent || isAgentId(id) || isAgentId(userId) || isAgentAvatarId(avatar)) {
     return <AgentAvatar size={size} title={name || agentName()} />;
   }
   const bg = colorFor(id || name);

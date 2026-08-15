@@ -207,7 +207,24 @@ function shiftMin(mins, tz, onDate) {
     const asUTC = new Date(probe.toLocaleString('en-US', { timeZone: 'UTC' }));
     const asZone = new Date(probe.toLocaleString('en-US', { timeZone: tz }));
     const offsetMin = Math.round((asUTC - asZone) / 60000) - probe.getTimezoneOffset();
-    return mins - offsetMin;
+    /* ⚠️ PLUS, not minus. `offsetMin` is (viewer offset − tz offset) in minutes, i.e. exactly how far
+       AHEAD the viewer's clock reads at the same instant, so a time on `tz`'s clock becomes
+       `mins + offsetMin` on the viewer's. Subtracting inverted it AND doubled the error, and the
+       result is still a plausible-looking time of day, which is why it survived: measured from
+       New York against independently-derived ground truth, 09:00 on the remote clock rendered as
+
+           Asia/Kolkata        23:30 true   →  18:30
+           Europe/London       04:00 true   →  14:00
+           America/Los_Angeles 12:00 true   →  06:00
+           Australia/Sydney    19:00 true   →  23:00
+           UTC                 05:00 true   →  13:00
+
+       Every zone wrong, none of them obviously so. This feeds the off-hours hatching in the teams
+       Day view AND — the part that matters — `workingRanges` → `AvailabilityPanel`'s `offHourRanges`,
+       which are merged into the busy set POSTED to the slot suggester. So the AI was ranking free
+       slots against inverted working hours: proposing times inside a colleague's night and refusing
+       times inside their working day. */
+    return mins + offsetMin;
   } catch { return mins; }
 }
 

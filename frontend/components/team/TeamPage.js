@@ -439,7 +439,7 @@ export default function TeamPage({ embedded = false, onUpgrade, can = () => fals
                 <div className="tm-trow" key={m.user_id}>
                   {/* MEMBER */}
                   <div className="tm-member">
-                    <UserAvatar user={{ id: m.user_id, name: m.name, email: m.email, avatar: m.avatar }} size={36} rounded={false} avatarStyle={{ borderRadius: '50%' }} dotRing="var(--over)" showStatus />
+                    <UserAvatar user={{ id: m.user_id, name: m.name, email: m.email, avatar: m.avatar }} size={36} rounded={false} avatarStyle={{ borderRadius: '50%' }} showStatus />
                     <div style={{ minWidth: 0 }}>
                       <div className="tm-member__name">
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.name || m.email}</span>

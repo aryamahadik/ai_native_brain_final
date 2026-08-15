@@ -217,7 +217,17 @@
 /* gutter width MUST match the message avatar size (MessageItem renders <Avatar size={40}>) — a narrower
    gutter let the 40px avatar overflow into the gap and overlap the message text. */
 .lc__gutter{ width:40px; flex:none; display:flex; justify-content:center; }
+/* ⚠️ THE OFFSET MUST MOVE THE HOST, NOT THE MASKED CHILD — MEASURED 2.01px OF MISALIGNMENT.
+   This 2px nudge aligns an avatar with the first line of its message, and it has to keep applying
+   to a BARE `.avatar` (the agent's mark, a group glyph, any dot-less row — none of which have a
+   wrapper). But a badge-bearing avatar is `.lc-av.sd-host > .avatar`, and `.sd-host` masks the
+   CHILD while StatusDot is positioned against the HOST — so nudging the child alone slid the hole
+   2px below the badge it exists to hold, leaving a crescent of missing avatar above the dot in
+   every message row, the single most-looked-at surface in the product. Offset the wrapper instead
+   and zero the child, so the mask box and the positioning context stay the same box. */
 .lc__msg .avatar{ margin-top:2px; }
+.lc__msg .lc-av{ margin-top:2px; }
+.lc__msg .lc-av .avatar{ margin-top:0; }
 .avatar--md{ width:28px; height:28px; font-size:11px; }
 .lc__gtime{ font-family:var(--mono); font-size:9px; color:var(--text-3); opacity:0; margin-top:4px; transition:opacity var(--d1); }
 .lc__mwho{ display:flex; align-items:baseline; gap:8px; }
@@ -265,9 +275,17 @@
 .lc__composer .composer__box:focus-within{ border-color:var(--frame); box-shadow:none; }
 
 /* presence dot */
+/* The small inline presence dot beside a header/rail status LABEL. It reads from the SAME --st-*
+   palette as the avatar badge (components/StatusDot.css) — it used the semantic --success/--warn/
+   --danger/--text-3 tokens, so the DM header showed this dot and the avatar's badge 8px apart in
+   the same row in two different greens. `idle`, `in_call` and `invisible` were MISSING, which is
+   why presDotClass had to fold in_call into `dnd` and paint an in-a-call teammate red. */
 .pres{ width:8px; height:8px; border-radius:50%; flex:none; }
-.pres--online{ background:var(--success); } .pres--away{ background:var(--warn); }
-.pres--dnd{ background:var(--danger); } .pres--offline{ background:var(--text-3); }
+.pres--online{ background:var(--st-online); }
+.pres--away,.pres--idle{ background:var(--st-away); }
+.pres--dnd{ background:var(--st-dnd); }
+.pres--in_call{ background:var(--st-in-call); }
+.pres--offline,.pres--invisible{ background:var(--st-offline); }
 
 /* live chat — Slack-style list rows (avatar + name + time + last message) */
 .lc-row{ display:flex; align-items:center; gap:10px; padding:7px 10px; margin:0 6px; border-radius:var(--r-sm); text-decoration:none; cursor:pointer; }

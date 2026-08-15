@@ -146,25 +146,39 @@ def delete_room(room):
         return False
 
 
+def room_participant_identities(room):
+    """WHO is currently in `room`, as a list of identities — or None when LiveKit can't answer (not
+    configured, room already gone, network).
+
+    A COUNT cannot answer the question end-of-meeting finalization actually asks. Finalize allows the
+    caller to still be counted (it is sent just before the disconnect completes), so a count of 1 means
+    EITHER "only the leaver is left" OR "one other person is still talking" — and those two must not be
+    treated the same, because the second one ends somebody else's live meeting. Identities let the
+    caller subtract ITSELF specifically, which is what the `<= 1` allowance was always trying to
+    express. Needs the roomAdmin grant (ListParticipants)."""
+    if not is_configured() or not room:
+        return None
+    tok = access_token("server-admin", room, room_admin=True, can_publish=False, can_subscribe=False, ttl=120)
+    if not tok:
+        return None
+    try:
+        r = httpx.post(f"{_http_base()}/twirp/livekit.RoomService/ListParticipants",
+                       json={"room": room}, headers={"Authorization": f"Bearer {tok}"}, timeout=6)
+        if r.status_code != 200:
+            return None
+        return [str(p.get("identity") or "") for p in ((r.json() or {}).get("participants") or [])]
+    except Exception as e:
+        print("[livekit] room_participant_identities failed:", e)
+        return None
+
+
 def room_participant_count(room):
     """How many participants are CURRENTLY in `room` → the authoritative "is everyone gone?" signal for
     end-of-meeting transcript finalization. Returns -1 when LiveKit can't answer (not configured, room
     already gone, network) so the caller can fall back to the client's own view instead of guessing 0
     and closing a meeting that is still running. Needs the roomAdmin grant (ListParticipants)."""
-    if not is_configured() or not room:
-        return -1
-    tok = access_token("server-admin", room, room_admin=True, can_publish=False, can_subscribe=False, ttl=120)
-    if not tok:
-        return -1
-    try:
-        r = httpx.post(f"{_http_base()}/twirp/livekit.RoomService/ListParticipants",
-                       json={"room": room}, headers={"Authorization": f"Bearer {tok}"}, timeout=6)
-        if r.status_code != 200:
-            return -1
-        return len((r.json() or {}).get("participants") or [])
-    except Exception as e:
-        print("[livekit] room_participant_count failed:", e)
-        return -1
+    ids = room_participant_identities(room)
+    return -1 if ids is None else len(ids)
 
 
 def verify_webhook(body_bytes, auth_header):

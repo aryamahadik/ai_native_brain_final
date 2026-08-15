@@ -1,3 +1,19 @@
+/* ── THE STATUS PALETTE — ONE SOURCE, because there were three. ───────────────────────────────
+   `StatusDot` carried hardcoded hexes, `.pres--*` (views.css) used the semantic
+   --success/--warn/--danger/--text-3 tokens, and PRESENCE_OPTIONS a third set — so the DM header
+   rendered its small dot and its avatar badge 8px apart in the SAME flex row in two different
+   greens. These are deliberately NOT the semantic tokens: presence is its own vocabulary (a green
+   here means "this person is at their desk", not "this operation succeeded"), and --danger shifts
+   per theme while a status colour must not. StatusDot.js fills from these; .pres--* reads them;
+   keep lib/presence.js's PRESENCE_OPTIONS[].color in step — it paints the picker swatch. */
+:root {
+  --st-online:  #23a55a;
+  --st-away:    #f0b232;
+  --st-dnd:     #f23f43;
+  --st-in-call: #9b6ef5;
+  --st-offline: #80848e;
+}
+
 /* Discord-accurate presence badge — an inline <svg> (components/StatusDot.js) whose shape IS the
    status: solid = online · crescent moon = idle/away · minus bar = dnd/in-call · hollow ring =
    offline/invisible. The moon bite / bar / hole are punched with a mask and filled with the surface
@@ -43,8 +59,18 @@
    The host element carries `.sd-host` and sets `--sd-dot` to the badge's diameter; the mask applies
    to the host's avatar child (every child that is not the badge itself). A host that never opts in
    still gets a correctly-placed badge — just without the cut — so this can only ever degrade to the
-   plainer look, never to a broken one. The ±0.5px feather antialiases the cut edge. */
-.sd-host > :not(.sd) {
+   plainer look, never to a broken one. The ±0.5px feather antialiases the cut edge.
+
+   ⚠️ `:has(> .sd)` IS LOAD-BEARING — WITHOUT IT THE HOLE OUTLIVES THE BADGE. A host decides to opt
+   in from what it INTENDS to draw (`userId` was passed / `showStatus`), but StatusDot returns null
+   whenever the status is not known YET — and `getUserStatus` returns null for every peer until the
+   180ms-debounced /api/presence batch resolves. So on the first paint of any list — every message
+   row, every sidebar row, every member row — the avatar was masked for a badge that had not
+   arrived: a bite taken out of the corner with nothing sitting in it. Gating the mask on the badge
+   ACTUALLY being present makes `.sd-host` self-correcting, so a host may apply it unconditionally
+   and can never punch a hole for a badge it does not draw (the AI agent, a suppressed dot, or the
+   whole pre-resolution window). This is why it belongs here and not in each host's className. */
+.sd-host:has(> .sd) > :not(.sd) {
   -webkit-mask-image: radial-gradient(
     circle at var(--sd-anchor, 85.4%) var(--sd-anchor, 85.4%),
     #0000 calc(var(--sd-dot, 12px) / 2 + var(--sd-gap, 2px) - 0.5px),

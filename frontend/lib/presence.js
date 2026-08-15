@@ -15,16 +15,20 @@ const KEY = 'atmos_presence';
 const CKEY = 'atmos_presence_custom';
 
 // `notify` = the per-status notification policy the dispatcher enforces. `emoji` = the status glyph.
+// `color` paints the PICKER swatch, and it must equal the --st-* palette in components/StatusDot.css
+// that draws the avatar badge and the .pres--* dots — these were a THIRD, slightly different set
+// (#2fb867 vs #23a55a green, #e0484d vs #f23f43 red), so the swatch you picked never quite matched
+// the badge it produced. Change one, change both.
 export const PRESENCE_OPTIONS = [
-  { id: 'online', label: 'Online', color: '#2fb867', dot: 'online', icon: 'check', emoji: '🟢',
+  { id: 'online', label: 'Online', color: '#23a55a', dot: 'online', icon: 'check', emoji: '🟢',
     desc: 'Available — you get all notifications', notify: 'all' },
-  { id: 'away', label: 'Away', color: '#e3a91f', dot: 'idle', icon: 'clock', emoji: '🌙',
+  { id: 'away', label: 'Away', color: '#f0b232', dot: 'idle', icon: 'clock', emoji: '🌙',
     desc: 'Idle — only mentions & direct messages', notify: 'mentions' },
-  { id: 'dnd', label: 'Do Not Disturb', color: '#e0484d', dot: 'dnd', icon: 'minus', emoji: '⛔',
+  { id: 'dnd', label: 'Do Not Disturb', color: '#f23f43', dot: 'dnd', icon: 'minus', emoji: '⛔',
     desc: 'No notifications at all', notify: 'none' },
   { id: 'in_call', label: 'In a call', color: '#9b6ef5', dot: 'dnd', icon: 'video', emoji: '📞',
     desc: 'Busy — only an urgent meeting alert', notify: 'urgent' },
-  { id: 'invisible', label: 'Invisible', color: '#8a8a93', dot: 'offline', icon: 'moon', emoji: '👻',
+  { id: 'invisible', label: 'Invisible', color: '#80848e', dot: 'offline', icon: 'moon', emoji: '👻',
     desc: 'Appear offline to everyone — you still get your notifications', notify: 'all' },
 ];
 const BY_ID = Object.fromEntries(PRESENCE_OPTIONS.map((o) => [o.id, o]));
@@ -188,6 +192,13 @@ export function applyRealtimeStatus(userId, coarse) {
   const prev = _cache[userId];
   if (prev && prev.status === st) return;                            // unchanged → no emit
   if (st === 'dnd' && prev && prev.status === 'in_call') return;     // keep the richer in_call
+  /* `dnd` is the ONE ambiguous coarsening: the WS vocabulary is online|idle|dnd|offline, so an
+     in-a-call teammate arrives here as `dnd`. The guard above defends a cache that ALREADY knows
+     `in_call` — it cannot defend a COLD one, which is the ordinary case, because the WS ready frame
+     lands before the lazy /api/presence batch. Seeding red and waiting for the 40s poll to correct
+     it is up to 40 seconds of a visibly wrong status on a real person, so ask for the authoritative
+     value now (~180ms). MUST run BEFORE the cache is written: _want() no-ops on a known id. */
+  if (st === 'dnd' && prev === undefined) _want(userId);
   _cache[userId] = { ...(prev || {}), status: st };
   _emit();
 }

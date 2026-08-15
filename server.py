@@ -2434,15 +2434,31 @@ def meeting_join_ep(eid: str):
     name = (me.get("name") or me.get("email") or "Guest")[:80]
     # Bind the join token's lifetime to the MEETING window (end + 1h grace, floor 5 min) instead of the
     # default long-lived TTL, so a leaked/forwarded token can't grant room access indefinitely after the
-    # meeting is over. `ends_at` is already fetched above.
+    # meeting is over.
+    #
+    # ⚠️ READ `ends_at_utc`, NOT `ends_at`. `ends_at` is the NAIVE wall-clock string the organizer typed
+    # (calevents.store._payload writes `data["end"]` verbatim); `ends_at_utc` is the real instant. Reading
+    # the naive one and stamping UTC on it is the exact bug `meetings.store._ev_start` was written to
+    # document, and here it broke the token in BOTH directions — measured, a 1h meeting joined 5 min in:
+    #
+    #     Auckland  (+13)   53699s  → clamped to the 3h LIVEKIT_TOKEN_TTL_MAX (the bound this code exists
+    #                                 to enforce is simply gone)
+    #     UTC        (0)     6899s  ← correct
+    #     New York   (-4)     300s  ← THE FLOOR. A 5-minute token for a meeting with 55 minutes to run:
+    #     Los Angeles(-7)     300s    every reconnect after minute 5 is refused by the SFU, and the
+    #     Midway    (-11)     300s    participant cannot get back into their own meeting.
+    #
+    # Every zone west of UTC hit the floor, i.e. reconnect was broken for all of the Americas.
+    # `meeting_ttl` is the module's own canonical helper for this (its docstring says so) and was dead
+    # code — nothing called it. Grace and floor are passed to reproduce the previous arithmetic exactly,
+    # so this changes the INPUT and nothing else. Legacy rows with no `ends_at_utc` keep the old
+    # behaviour rather than losing their binding entirely.
     _mtok_ttl = None
     try:
-        _end = ev.get("ends_at")
-        if _end:
-            _end_dt = datetime.fromisoformat(str(_end).replace("Z", "+00:00"))
-            if _end_dt.tzinfo is None:
-                _end_dt = _end_dt.replace(tzinfo=timezone.utc)
-            _mtok_ttl = max(300, int((_end_dt - datetime.now(timezone.utc)).total_seconds()) + 3600)
+        _end = ev.get("ends_at_utc") or ev.get("ends_at")
+        _ttl = meetings.livekit.meeting_ttl(_end, grace=3600) if _end else None
+        if _ttl is not None:
+            _mtok_ttl = max(300, _ttl)
     except Exception:
         _mtok_ttl = None
     # `avatar` rides along so a participant whose camera is OFF shows their REAL avatar to everyone
@@ -2770,9 +2786,25 @@ def meeting_finalize_ep(eid: str, last: int = 1):
         print(f"[transcript] FINALIZE eid={eid} db={db}: NOTHING to route "
               f"(recording={bool(ev.get('transcript_recording'))}, buffered_captions={_n})")
         return {"ok": True, "routed": "nothing"}
-    live_n = meetings.livekit.room_participant_count(_meeting_room(eid))
-    # the caller is leaving, so it may still be counted → `<= 1` when it claims to be the last one out
-    empty = (live_n <= (1 if last else 0)) if live_n >= 0 else bool(last)
+    # ⚠️ SUBTRACT THE CALLER SPECIFICALLY, not "one participant".
+    # This used to be `live_n <= (1 if last else 0)` over a bare COUNT. The allowance is there because
+    # the caller is mid-disconnect and may still be counted — but a count of 1 cannot distinguish
+    # "only the leaver is left" from "somebody else is still in the meeting", and `last` is a
+    # CLIENT-SUPPLIED query param. So an invited member who was never in the room could POST
+    # `finalize?last=1` and end a colleague's running meeting: recording stopped, state set to
+    # 'ended', and every remaining participant's next join refused by the `meeting_state == "ended"`
+    # gate. Comparing identities makes the allowance mean what its comment always claimed.
+    _live_ids = meetings.livekit.room_participant_identities(_meeting_room(eid))
+    if _live_ids is None:
+        # LiveKit can't answer — documented fallback to the client's own view rather than guessing.
+        # RESIDUAL, deliberately not closed here: with LiveKit unreachable there is no second source
+        # of truth to check the claim against, and refusing outright would strand every transcript
+        # whenever LiveKit is down. The caller is at least a verified member of this meeting's
+        # audience (checked above).
+        empty, live_n = bool(last), -1
+    else:
+        others = [i for i in _live_ids if i != uid]
+        empty, live_n = (not others), len(_live_ids)
     if not empty:
         print(f"[transcript] FINALIZE eid={eid}: {live_n} still in the room → waiting")
         return {"ok": True, "routed": "waiting"}
@@ -4113,6 +4145,37 @@ async def meeting_transcript_ep(request: Request):
     db, eid = _parse_meeting_room((payload.get("room") or "").strip())
     if not (db and eid and _valid_workspace_db(db)):
         return {"ok": False, "error": "invalid room"}
+
+    # ⚠️ CONSENT GATE. Both other transcript ingest paths refuse when the organizer never turned
+    # recording on (`/api/meetings/agent-caption` and the browser caption POST both check
+    # `transcript_recording` and return "recording-off"); this one did not, and neither does
+    # `_route_meeting_transcript` — grep it for `transcript_recording` and there are zero hits,
+    # because the gate has always lived in its CALLERS. A transcription worker POSTs here on every
+    # room shutdown, so a meeting nobody consented to record still produced a full transcript page,
+    # an initiative signal and inbox notifications for everyone in the audience.
+    #
+    # The test is "was this meeting EVER being recorded", not "is the flag on right now": finalize
+    # calls `set_recording(eid, False)` before routing, and the organizer may legitimately stop
+    # recording before the room shuts down, so a bare flag check would discard consented transcripts.
+    # Buffered captions and an existing transcript_ref are both proof that consent was given — the
+    # only path that writes captions is itself consent-gated.
+    try:
+        _ev = await run_in_threadpool(meetings.store.get_event_raw, eid, db)
+    except Exception:                                              # noqa: BLE001
+        _ev = None
+    if not _ev:
+        return {"ok": False, "error": "meeting not found"}
+    _ref = _ev.get("transcript_ref") if isinstance(_ev.get("transcript_ref"), dict) else {}
+    _consented = bool(_ev.get("transcript_recording")) or bool(_ref.get("target_id"))
+    if not _consented:
+        try:
+            _consented = await run_in_threadpool(meetings.store.transcript_buffer_count, eid, db) > 0
+        except Exception:                                          # noqa: BLE001
+            _consented = False
+    if not _consented:
+        print(f"[transcript] AGENT POST eid={eid} db={db}: REFUSED — recording was never on")
+        return {"ok": False, "error": "recording-off"}
+
     segs = payload.get("segments") if isinstance(payload.get("segments"), list) else None
     return await run_in_threadpool(_route_meeting_transcript, eid, db,
                                    text=(payload.get("transcript") or ""), title=payload.get("title"),

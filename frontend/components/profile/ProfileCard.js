@@ -81,9 +81,12 @@ export function ProfileCard({ user, isMe, onClose, onMessage, onEdit }) {
               masked out of the picture rather than ringed in a guessed colour (StatusDot.css).
               A circular avatar, so the default 85.4% anchor is the right one. A wider cut suits this
               88px hero — 2px would read as a hairline at this scale. */}
-          <span className="sd-host" style={{ position: 'relative', display: 'inline-flex', lineHeight: 0, marginBottom: 14, '--sd-dot': '22px', '--sd-gap': '3px' }}>
+          {/* `sd-host` ONLY when a badge is actually drawn. The mask punches a hole for the badge to
+              sit in, so applying it to the agent — who never gets one — bit a 22px notch out of the
+              brand mark for nothing. No `ring`: the cut-outs show the real card behind them. */}
+          <span className={isAgent ? undefined : 'sd-host'} style={{ position: 'relative', display: 'inline-flex', lineHeight: 0, marginBottom: 14, '--sd-dot': '22px', '--sd-gap': '3px' }}>
             <Avatar id={user.avatar} seed={user.email || user.name || user.id} size={88} rounded={false} style={{ borderRadius: '50%' }} />
-            {!isAgent && <StatusDot status={liveStatus} size={22} ring="var(--over)" />}
+            {!isAgent && <StatusDot status={liveStatus} size={22} />}
           </span>
           <h2 style={{ fontSize: 'var(--t-h3)', fontWeight: 600, margin: 0, lineHeight: 1.25, color: 'var(--text-strong)' }}>{user.name || 'Member'}</h2>
           {user.title ? <div className="faint" style={{ fontSize: 'var(--t-sm)', marginTop: 3 }}>{user.title}</div> : null}

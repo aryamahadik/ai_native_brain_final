@@ -148,9 +148,42 @@ export default function MeetingPreJoin({
       } catch (e) {
         if (dead) return;
         setReady(true);
+        /* ⚠️ THE TOGGLES MUST FOLLOW REALITY, or the green room lies twice over. This used to set the
+           message and leave `micOn`/`camOn` exactly as they were, so the footer read "You'll join with
+           your microphone on and camera on" DIRECTLY BELOW "permission was blocked" — and those values
+           are the prefs handed to the room, which then calls setMicrophoneEnabled(true) into a rejected
+           permission and shows a mic badge that says you are live when nothing is being captured.
+
+           WHICH device failed is not knowable from this rejection: getUserMedia is all-or-nothing, so a
+           working microphone plus a missing camera throws exactly like a blocked microphone. Turning
+           both off would silence a mic that was fine, so probe them SEPARATELY rather than guessing.
+           Toggles are only ever turned OFF here, never on — monotonic, so re-running this effect (they
+           are deps) converges instead of oscillating, and a user who deliberately arrived with a device
+           off is never overridden. */
+        const probe = async (kind, id) => {
+          try {
+            const s = await navigator.mediaDevices.getUserMedia(
+              kind === 'video'
+                ? { video: id ? { deviceId: { exact: id } } : true }
+                : { audio: id ? { deviceId: { exact: id } } : true });
+            s.getTracks().forEach((t) => t.stop());   // a probe must never hold the device open
+            return true;
+          } catch { return false; }
+        };
+        const [micOk, camOk] = await Promise.all([
+          micOn ? probe('audio', micId) : Promise.resolve(false),
+          camOn ? probe('video', camId) : Promise.resolve(false),
+        ]);
+        if (dead) return;
+        if (micOn && !micOk) setMicOn(false);
+        if (camOn && !camOk) setCamOn(false);
         setErr(e && e.name === 'NotAllowedError'
-          ? 'Camera / microphone permission was blocked. You can still join — others just won’t see or hear you.'
-          : 'No camera or microphone found. You can still join and listen.');
+          ? (micOk || camOk
+            ? 'Some of your devices were blocked — you’ll join with whatever is still available.'
+            : 'Camera / microphone permission was blocked. You can still join — others just won’t see or hear you.')
+          : (micOk || camOk
+            ? 'One of your devices wasn’t found — you’ll join with the other.'
+            : 'No camera or microphone found. You can still join and listen.'));
       }
     })();
     return () => { dead = true; };
