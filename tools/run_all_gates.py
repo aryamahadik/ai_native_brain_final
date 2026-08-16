@@ -113,6 +113,12 @@ GATES = [
     # had no consent gate.
     ("tools.verify_meeting_backend",      "system", []),
     ("tools.verify_calendar_tz",          "node",   []),
+    # Geometry, in a REAL layout engine. verify_avatar_presence checks these badges at SOURCE
+    # (--sd-dot == size, an anchor is declared, .sd-host present iff a badge is drawn) — all of
+    # which were TRUE of the MasterPanel tile while its badge sat 2.78px below its own hole,
+    # because the host was strut-sized rather than avatar-sized. Only measurement sees that.
+    ("tools.verify_avatar_geometry",      "system", []),
+
     # ── LIVE CHAT ──────────────────────────────────────────────────────────────────────────────
     # A send handler whose return value is a contract; two call sites discarded it, so the composer
     # restored the draft after a message that had already posted.

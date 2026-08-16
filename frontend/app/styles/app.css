@@ -134,7 +134,16 @@
    painted a visible grey band across the bottom of the rail. */
 .acct{ display:flex; align-items:center; gap:9px; padding:11px 14px 11px 22px; margin:0; border-top:1px solid var(--hairline); cursor:pointer; flex:none; background:transparent; transition:background var(--d1); }
 .acct:hover{ background:var(--fill); }
-.acct__av{ position:relative; }
+/* THE BOX MUST HUG THE AVATAR, or the badge and its hole land in different places.
+   `.sd` is positioned at `--sd-anchor` of THIS element, while StatusDot.css punches the matching
+   hole at `--sd-anchor` of the AVATAR CHILD. That is only the same point while the two boxes are
+   the same size. With `position:relative` alone this span is a block whose height comes from the
+   inline strut, not from its content: MEASURED 35px tall around a 32px avatar, putting the badge
+   centre 2.78px BELOW its own hole — 28% of a 10px badge, so it reads as a bitten notch with a dot
+   sitting under it. `inline-flex` + `line-height:0` makes the box hug its content (measured
+   32/32, dx 0.00, dy 0.00 at both 32px and the collapsed 28px). This is the same pairing
+   `components/livechat/util.js` already applies to its own avatar wrapper, for the same reason. */
+.acct__av{ position:relative; display:inline-flex; line-height:0; }
 /* .acct__pres removed — StatusDot now renders directly on the .acct__av corner (draws its own disc+ring). */
 .acct__meta{ display:flex; flex-direction:column; line-height:1.15; min-width:0; }
 .acct__name{ font-size:var(--t-sm); font-weight:500; color:var(--text-strong); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
