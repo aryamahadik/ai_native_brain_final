@@ -353,7 +353,9 @@ function SignalTags({ tags }) {
       <button type="button" className={`lc-sigfold__btn${open ? ' is-open' : ''}`}
         aria-expanded={open} onClick={() => setOpen((o) => !o)}
         title={open ? 'Hide attached signals' : 'Show attached signals'}>
-        <Icon name="ai" size={12} />
+        {/* `target` — see Composer.js: `ai` is not in this icon set, so this rendered nothing and
+            the row read as a bare "N signals" with a missing leading glyph. */}
+        <Icon name="target" size={12} />
         <span>{list.length} signal{list.length === 1 ? '' : 's'}</span>
         <Icon name="chevron" size={11} />
       </button>

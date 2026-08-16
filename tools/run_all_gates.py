@@ -123,6 +123,11 @@ GATES = [
     # A send handler whose return value is a contract; two call sites discarded it, so the composer
     # restored the draft after a message that had already posted.
     ("tools.verify_livechat_send",        "node",   []),
+    # livechat's Icon returns null for a name it does not know, so a typo renders an EMPTY
+    # element — correct source, working click handler, no glyph, invisible in both themes.
+    # Four controls shipped blank this way, one of them inside a ternary branch.
+    ("tools.verify_livechat_icons",      "node",   []),
+
     # ── AVATARS / PRESENCE ─────────────────────────────────────────────────────────────────────
     # The badge is CUT into the avatar with a mask, so its geometry is a contract between the
     # component and every host. Hosts broke it five ways: the glyph cut-outs were painted a fixed

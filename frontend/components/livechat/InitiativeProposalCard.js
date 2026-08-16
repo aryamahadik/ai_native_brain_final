@@ -100,7 +100,11 @@ export default function InitiativeProposalCard({ card, messageId }) {
                 />
               ) : (
                 <span className="lc-prop__mark" aria-hidden="true">
-                  <Icon name={done ? 'check' : failed ? 'x' : 'dots'} size={12} />
+                  {/* `more`, not `dots`. The three-dot glyph is `dots` in the atmos-ui set but
+                      `more` in this one, and livechat's Icon returns null for a name it does not
+                      know — so the PENDING state (the default, before you commit the card) drew
+                      nothing at all, while done and failed were fine. */}
+                  <Icon name={done ? 'check' : failed ? 'x' : 'more'} size={12} />
                 </span>
               )}
               <span className="lc-prop__body">

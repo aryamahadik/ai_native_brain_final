@@ -417,7 +417,12 @@ export default function Composer({
             title="Attach this message to an initiative as a signal"
             aria-haspopup="listbox" aria-expanded={tagModal} aria-label="Capture as signal"
             disabled={disabled} onClick={() => { setTagQ(''); setTagModal((o) => !o); }}>
-            <Icon name="ai" size={16} />
+            {/* `target`, NOT `ai`. There is no `ai` in this icon set, and `Icon` returns null for a
+                name it does not know — so this button rendered EMPTY, invisible in both themes,
+                while looking perfectly correct in the source. `target` is already what an initiative
+                looks like everywhere in this feature: the chip this button produces (below), the
+                signal fold on a message, and the proposal card. */}
+            <Icon name="target" size={16} />
           </button>
           <button className="lc-csend" title="Send message (Enter)" aria-label="Send message"
             onClick={doSend} disabled={disabled || cooldown > 0 || (!text.trim() && !atts.length)}>
@@ -457,7 +462,7 @@ export default function Composer({
                 gave no account of itself — you had to already know that "capture as signal" means
                 "file this message against an initiative for the AI to reason over". */}
             <div className="lc-sig__head">
-              <span className="lc-sig__head-ic"><Icon name="ai" size={14} /></span>
+              <span className="lc-sig__head-ic"><Icon name="target" size={14} /></span>
               <span className="lc-sig__head-tx">
                 <b>Capture as signal</b>
                 <span>File this message against an initiative</span>
